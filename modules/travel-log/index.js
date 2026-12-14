@@ -439,8 +439,19 @@ function injectPlanStyles() {
         color: #0f172a;
       }
       .tl-field input[type="time"], .tl-field input[type="date"] {
+        -webkit-appearance: none;
+        appearance: none;
         display: block;
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
         min-height: 2.5rem;
+        box-sizing: border-box;
+        text-align: left;
+      }
+      .tl-field input[type="time"]::-webkit-date-and-time-value,
+      .tl-field input[type="date"]::-webkit-date-and-time-value {
+        text-align: left;
       }
       .tl-field textarea { min-height: 5.5rem; line-height: 1.5; resize: vertical; }
       .tl-stop-editor {
@@ -451,6 +462,7 @@ function injectPlanStyles() {
         display: flex;
         flex-direction: column;
         gap: 0.5rem;
+        overflow: hidden;
       }
       .tl-stop-editor-row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
       .tl-stop-editor-row .tl-field { flex: 1 1 100%; }
