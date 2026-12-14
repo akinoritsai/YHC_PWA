@@ -593,7 +593,7 @@ function injectPlanStyles() {
         cursor: pointer;
       }
 
-      /* 行程管理頁 & 編輯頁（徹底修正 iOS 時間與日期欄位溢出） */
+      /* 行程管理頁 & 編輯頁（iOS 時間與日期欄位齊平） */
       .tl-plan-wrap { padding: 0.875rem; padding-bottom: 5rem; display: flex; flex-direction: column; gap: 0.75rem; }
       .tl-plan-toolbar { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
       .tl-plan-bigbtn {
@@ -667,7 +667,6 @@ function injectPlanStyles() {
         background: #fff;
         color: #0f172a;
       }
-      /* 關鍵修正：iOS Safari 時間與日期原生元件用 flex 取代 block，徹底解除最小寬度撐開 */
       .tl-field input[type="time"],
       .tl-field input[type="date"] {
         -webkit-appearance: none;
