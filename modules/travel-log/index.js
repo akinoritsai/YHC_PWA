@@ -9,6 +9,9 @@ import {
 } from '../../core/storage.js';
 
 const MODULE_ID = 'travel-log';
+const PLAN_MODULE_ID = 'travel-plan';
+const CHECKLIST_STORAGE_KEY = 'yhc_travel_checklist_v1';
+const NOTIFY_PREF_KEY = 'yhc_travel_notify_enabled';
 const BATCH_SIZE = 15;
 const FONT_MODES = [
     { cls: '', label: '字：標準' },
@@ -16,6 +19,16 @@ const FONT_MODES = [
     { cls: 'font-xl', label: '字：特大' }
 ];
 const WEEKDAYS = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
+const STOP_TYPES = [
+    { value: 'transport', icon: '🚆', label: '去程交通', defaultCat: '交通' },
+    { value: 'trailhead', icon: '🥾', label: '登山入口', defaultCat: '景點' },
+    { value: 'spot', icon: '📍', label: '沿途景點', defaultCat: '景點' },
+    { value: 'summit', icon: '🏔️', label: '山頂展望', defaultCat: '景點' },
+    { value: 'food', icon: '🍜', label: '下山補給', defaultCat: '美食' },
+    { value: 'return', icon: '🏠', label: '回程交通', defaultCat: '交通' }
+];
+const QUICK_TRANSPORTS = ['台鐵區間車', '台鐵區間快', '步行', '捷運', '公車', '開車'];
+
 const pad = (n) => String(n).padStart(2, '0');
 
 function toDateStr(d) {
@@ -29,7 +42,10 @@ function formatDayHeader(isoDate) {
     return `${y}年${m}月${d}日 (${WEEKDAYS[new Date(y, m - 1, d).getDay()]})`;
 }
 function escapeHtml(s) {
-    return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function getStopMeta(type) {
+    return STOP_TYPES.find((t) => t.value === type) || STOP_TYPES[2];
 }
 function dataUrlToFile(dataUrl, filename) {
     const [meta, base64] = dataUrl.split(',');
@@ -38,6 +54,579 @@ function dataUrlToFile(dataUrl, filename) {
     const arr = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
     return new File([arr], filename, { type: mime });
+}
+
+// 內建 2027 農曆春節《台鐵北部 7 日低山漫步企劃》資料
+function getSpring2027Preset() {
+    return [
+        {
+            id: 'plan_2027-02-04',
+            date: '2027-02-04',
+            title: '【Day 1 小年夜】汐止康誥坑溪賞櫻＋白雲步道至南港茶葉示範場',
+            routeInfo: '往返約 2.5 小時 · 4.5 km · 海拔 320m',
+            transportSummary: '汐止站→汐科站(北站)區間車(約3分)或步行，TPASS 適用',
+            notes: '離家最近的春節暖身路線，不需長途搭車就能同時收集溪畔櫻花、茶園風光與遠眺 101 的開闊視野。',
+            stops: [
+                { id: 's1_1', time: '07:45', type: 'transport', title: '汐止站 → 汐科站', transport: '台鐵區間車', trainNo: '往台北/樹林 07:45~08:15 (約10~15分一班，車程3分；或直接步行)', note: '持 TPASS 進出站', remindBefore: 15, done: false },
+                { id: 's1_2', time: '08:00', type: 'trailhead', title: '汐科站北站・康誥坑溪賞櫻步道', transport: '步行', trainNo: '', note: '沿溪畔悠閒欣賞 2 月初綻放的河津櫻與山櫻花', remindBefore: 0, done: false },
+                { id: 's1_3', time: '08:40', type: 'spot', title: '白雲登山步道', transport: '步行', trainNo: '', note: '石階緩坡上行，沿途綠意盎然、林蔭舒適', remindBefore: 0, done: false },
+                { id: 's1_4', time: '09:40', type: 'summit', title: '南港茶葉製造示範場', transport: '', trainNo: '', note: '二樓木造觀景台遠眺台北 101 與汐止群山，享用飯糰與熱茶', remindBefore: 0, done: false },
+                { id: 's1_5', time: '10:30', type: 'spot', title: '原路輕鬆下山', transport: '步行', trainNo: '', note: '感受山林微風緩步折返', remindBefore: 0, done: false },
+                { id: 's1_6', time: '11:30', type: 'food', title: '汐止老街 / 遠雄廣場', transport: '', trainNo: '', note: '吃古早味米粉湯，或至遠雄廣場吃午餐後返家', remindBefore: 0, done: false },
+                { id: 's1_7', time: '12:30', type: 'return', title: '汐科站 → 汐止站返家', transport: '台鐵區間車', trainNo: '回程班次密集，隨到隨搭', note: '', remindBefore: 0, done: false }
+            ]
+        },
+        {
+            id: 'plan_2027-02-05',
+            date: '2027-02-05',
+            title: '【Day 2 除夕】山佳進→百年大榕樹、石灰坑山→鶯歌出',
+            routeInfo: 'A進B出約 3 小時 · 7.6 km · 海拔 375m',
+            transportSummary: '汐止→山佳(45分) / 鶯歌→汐止(50分)，TPASS 適用',
+            notes: '經典 Sarasa 流「A進B出」路線！林間岔路較多，出發前請先存好離線軌跡（若想輕鬆下坡也可反向鶯歌上、山佳下）。',
+            stops: [
+                { id: 's2_1', time: '07:30', type: 'transport', title: '汐止站 → 山佳站', transport: '台鐵區間車', trainNo: '往中壢/新竹 07:30~08:00 (約15~20分一班，車程45分)', note: '前晚用台鐵e訂通確認確切車次', remindBefore: 20, done: false },
+                { id: 's2_2', time: '08:25', type: 'spot', title: '山佳百年日式木造老車站', transport: '步行', trainNo: '', note: '車站旁先欣賞保存完整的百年木造老車站建築', remindBefore: 0, done: false },
+                { id: 's2_3', time: '08:40', type: 'trailhead', title: '山佳街登山入口', transport: '步行', trainNo: '', note: '轉接產業道路與森林步道緩步上行，全程幾乎走在樹蔭稜線下', remindBefore: 0, done: false },
+                { id: 's2_4', time: '10:00', type: 'summit', title: '百年大榕樹觀景台・石灰坑山', transport: '', trainNo: '', note: '海拔 375m，木棧平台俯瞰大漢溪與三峽平原，吃飯糰與熱茶休息', remindBefore: 0, done: false },
+                { id: 's2_5', time: '10:40', type: 'spot', title: '稜線往鶯歌石方向下山', transport: '步行', trainNo: '', note: '體驗不走回頭路的縱走快感', remindBefore: 0, done: false },
+                { id: 's2_6', time: '11:45', type: 'food', title: '鶯歌陶瓷老街', transport: '', trainNo: '', note: '吃阿婆壽司、採買年節點心', remindBefore: 0, done: false },
+                { id: 's2_7', time: '12:40', type: 'return', title: '鶯歌站 → 汐止站', transport: '台鐵區間車', trainNo: '北上區間車 約12:40 (15~20分一班，車程50分)', note: '返家準備除夕圍爐', remindBefore: 15, done: false }
+            ]
+        },
+        {
+            id: 'plan_2027-02-06',
+            date: '2027-02-06',
+            title: '【Day 3 初一】鶯歌車站 O 型走春（鶯歌石＋碧龍宮＋二坑隧道）',
+            routeInfo: 'O型環走約 2.5 小時 · 4.7 km · 海拔 243m',
+            transportSummary: '汐止站↔鶯歌站區間車(車程約50分)，TPASS 適用',
+            notes: '大年初一走春首選！結合祈福、巨岩觀景、稜線健行與古隧道探索，坡度親民且步道指標清楚。',
+            stops: [
+                { id: 's3_1', time: '08:00', type: 'transport', title: '汐止站 → 鶯歌站', transport: '台鐵區間車', trainNo: '往中壢/新竹 08:00~08:30 (約15~20分一班，車程50分)', note: '', remindBefore: 20, done: false },
+                { id: 's3_2', time: '09:00', type: 'trailhead', title: '宏德宮（孫臏廟）登山口', transport: '步行', trainNo: '', note: '鶯歌站北出口步行約 10 分鐘抵達起登', remindBefore: 0, done: false },
+                { id: 's3_3', time: '09:25', type: 'spot', title: '鶯歌石觀景台', transport: '步行', trainNo: '', note: '近距離仰望傳說巨岩，俯瞰大漢溪鐵橋與火車奔馳', remindBefore: 0, done: false },
+                { id: 's3_4', time: '10:00', type: 'summit', title: '龜公山・碧龍宮祈福', transport: '', trainNo: '', note: '沿牛灶坑山(243m)稜線漫步，初一參拜祈福並於廟前平台吃飯糰', remindBefore: 0, done: false },
+                { id: 's3_5', time: '11:00', type: 'spot', title: '孫龍步道・紅磚二坑隧道', transport: '步行', trainNo: '', note: '平緩寬敞步道，穿越古早紅磚隧道輕鬆下山', remindBefore: 0, done: false },
+                { id: 's3_6', time: '11:40', type: 'food', title: '鶯歌老街', transport: '', trainNo: '', note: '品嚐排骨飯或傳統豆花', remindBefore: 0, done: false },
+                { id: 's3_7', time: '12:45', type: 'return', title: '鶯歌站 → 汐止站', transport: '台鐵區間車', trainNo: '北上區間車 約12:45 (約15~20分一班)', note: '', remindBefore: 15, done: false }
+            ]
+        },
+        {
+            id: 'plan_2027-02-07',
+            date: '2027-02-07',
+            title: '【Day 4 初二】四腳亭車站環走（煤窯遺址＋砲台＋碇內尖稜線）',
+            routeInfo: '環狀約 2~2.5 小時 · 4.5 km · 海拔 381m',
+            transportSummary: '汐止站↔四腳亭站(須搭停小站區間車，車程22分，班距30~40分)',
+            notes: '春節人潮最少、氣氛最靜謐的私房歷史低山！部分區間快不停四腳亭，下山前 15 分鐘務必先看準回程班次。',
+            stops: [
+                { id: 's4_1', time: '07:50', type: 'transport', title: '汐止站 → 四腳亭站', transport: '台鐵區間車', trainNo: '往瑞芳/蘇澳/花蓮 07:50~08:25 (停靠小站，約30~40分一班，車程22分)', note: '注意勿搭過站不停的區間快', remindBefore: 20, done: false },
+                { id: 's4_2', time: '08:40', type: 'trailhead', title: '粗坑口煤窯遺址步道', transport: '步行', trainNo: '', note: '跨過基隆河畔經三榮/粗坑口煤窯遺址起登', remindBefore: 0, done: false },
+                { id: 's4_3', time: '09:30', type: 'spot', title: '四腳亭砲台遺址', transport: '步行', trainNo: '', note: '約 200m，探索長滿青苔的百年石砌拱門、彈藥庫與高砲台', remindBefore: 0, done: false },
+                { id: 's4_4', time: '10:00', type: 'summit', title: '碇內尖稜線高點展望處', transport: '', trainNo: '', note: '最高 381m，俯瞰基隆河大轉彎與瑞芳群山，享用飯糰與熱茶', remindBefore: 0, done: false },
+                { id: 's4_5', time: '11:00', type: 'spot', title: '清幽林間步道下山', transport: '步行', trainNo: '', note: '平緩下山返回車站周邊', remindBefore: 0, done: false },
+                { id: 's4_6', time: '11:40', type: 'food', title: '車站旁橋頭排骨麵', transport: '', trainNo: '', note: '若初二公休可改於車站周邊小吃或享用自備行動糧', remindBefore: 0, done: false },
+                { id: 's4_7', time: '12:25', type: 'return', title: '四腳亭站 → 汐止站', transport: '台鐵區間車', trainNo: '北上區間車 約12:25 (小站班距長，務必留意)', note: '', remindBefore: 15, done: false }
+            ]
+        },
+        {
+            id: 'plan_2027-02-08',
+            date: '2027-02-08',
+            title: '【Day 5 初三】松山進→虎山溪步道、虎山峰→後山埤/南港出',
+            routeInfo: '約 2~2.5 小時 · 4.0 km · 海拔 140m',
+            transportSummary: '汐止→松山區間車(10分)；回程松山搭台鐵或後山埤轉南港',
+            notes: '搭火車只要 10 分鐘、海拔僅 140m，卻坐擁台北市區數一數二震撼的 101 正面全景展望平台，CP 值極高。',
+            stops: [
+                { id: 's5_1', time: '08:00', type: 'transport', title: '汐止站 → 松山站', transport: '台鐵區間車', trainNo: '往台北/樹林 08:00~08:30 (約10~15分一班，車程僅10分)', note: '', remindBefore: 15, done: false },
+                { id: 's5_2', time: '08:25', type: 'trailhead', title: '松山慈惠堂旁登山口', transport: '步行', trainNo: '', note: '松山站出站步行約 15 分鐘抵達', remindBefore: 0, done: false },
+                { id: 's5_3', time: '08:50', type: 'spot', title: '虎山溪石階步道', transport: '步行', trainNo: '', note: '伴隨潺潺溪水聲、石拱橋與濃密蕨類樹蔭緩步上行', remindBefore: 0, done: false },
+                { id: 's5_4', time: '09:45', type: 'summit', title: '虎山峰觀景台', transport: '', trainNo: '', note: '海拔 140m，360 度近距離正面眺望台北 101，木棧平台吃飯糰與咖啡', remindBefore: 0, done: false },
+                { id: 's5_5', time: '10:30', type: 'spot', title: '復興園・四獸山步道下山', transport: '步行', trainNo: '', note: '往福德街方向輕鬆下山', remindBefore: 0, done: false },
+                { id: 's5_6', time: '11:20', type: 'food', title: '永吉路商圈 / 松山車站美食街', transport: '', trainNo: '', note: '享用午餐', remindBefore: 0, done: false },
+                { id: 's5_7', time: '12:30', type: 'return', title: '松山站（或後山埤轉南港）→ 汐止站', transport: '台鐵區間車', trainNo: '北上區間車 約12:30 (班次密集)', note: '', remindBefore: 15, done: false }
+            ]
+        },
+        {
+            id: 'plan_2027-02-09',
+            date: '2027-02-09',
+            title: '【Day 6 初四】三貂嶺進→瀑布群、柴寮古道→猴硐出',
+            routeInfo: '越嶺約 3~3.5 小時 · 8.5 km · 海拔 420m',
+            transportSummary: '汐止→三貂嶺(38分，須停小站) / 猴硐→汐止，TPASS 適用',
+            notes: '7 天中自然景觀最富戲劇張力！若前日下大雨瀑布岩壁易濕滑，改走鋪裝步道或於合谷/枇杷洞瀑布折返；拉繩段建議戴薄手套。',
+            stops: [
+                { id: 's6_1', time: '07:35', type: 'transport', title: '汐止站 → 三貂嶺站', transport: '台鐵區間車', trainNo: '往蘇澳/花蓮 07:35~08:10 (停三貂嶺，約40~60分一班，車程38分)', note: '班距較長，務必準時搭車', remindBefore: 20, done: false },
+                { id: 's6_2', time: '08:30', type: 'trailhead', title: '三貂嶺站・碩仁國小舊址起登', transport: '步行', trainNo: '', note: '全台唯一無公路抵達的秘境小站，沿鐵道旁小徑起登', remindBefore: 0, done: false },
+                { id: 's6_3', time: '09:15', type: 'spot', title: '三貂嶺瀑布群（合谷/摩天/枇杷洞）', transport: '步行', trainNo: '', note: '岩壁拉繩段放慢腳步防滑（想縮短步程可於枇杷洞折返三貂嶺）', remindBefore: 0, done: false },
+                { id: 's6_4', time: '10:30', type: 'summit', title: '越嶺鞍部・柴寮古道', transport: '', trainNo: '', note: '海拔約 420m，清幽平緩古道，林間空地享用飯糰補充體力', remindBefore: 0, done: false },
+                { id: 's6_5', time: '11:50', type: 'spot', title: '猴硐煤礦博物園區・運煤橋・貓村', transport: '步行', trainNo: '', note: '循古道下抵猴硐，跨過歷史鐵橋並逛逛貓村', remindBefore: 0, done: false },
+                { id: 's6_6', time: '12:15', type: 'food', title: '猴硐車站前礦工麵店', transport: '', trainNo: '', note: '古早味礦工麵店吃午餐', remindBefore: 0, done: false },
+                { id: 's6_7', time: '13:05', type: 'return', title: '猴硐站 → 汐止站', transport: '台鐵區間車', trainNo: '北上區間車 約13:05', note: '下山前 15 分鐘先看準回程班次', remindBefore: 15, done: false }
+            ]
+        },
+        {
+            id: 'plan_2027-02-10',
+            date: '2027-02-10',
+            title: '【Day 7 初五】牡丹進→貂山古道、無緣之墓高點→雙溪出',
+            routeInfo: '往返約 2.5~3 小時 · 6.5 km · 海拔 480m',
+            transportSummary: '汐止→牡丹(45分，須停小站) / 搭1站至雙溪逛老街再返汐止',
+            notes: '最貼近 Sarasa 風格的收心壓軸！前半段溪谷聚落似埼玉小川町，後半段草原稜線同時看山看海；高點風大務必帶防風外套。',
+            stops: [
+                { id: 's7_1', time: '07:35', type: 'transport', title: '汐止站 → 牡丹站', transport: '台鐵區間車', trainNo: '往蘇澳/花蓮 07:35~08:10 (停牡丹，約40~60分一班，車程45分)', note: '小站班距長，前晚確認確切時刻', remindBefore: 20, done: false },
+                { id: 's7_2', time: '08:35', type: 'trailhead', title: '牡丹溪谷鄉間小路', transport: '步行', trainNo: '', note: '出站沿溪谷漫步暖身，感受田園里山散步氛圍', remindBefore: 0, done: false },
+                { id: 's7_3', time: '09:30', type: 'spot', title: '貂山古道・無緣之墓', transport: '步行', trainNo: '', note: '石階緩坡上行，途經日治金山礦務所遺址與無緣之墓石碑', remindBefore: 0, done: false },
+                { id: 's7_4', time: '10:20', type: 'summit', title: '古道最高點涼亭・草坡稜線', transport: '', trainNo: '', note: '海拔 480m，遠眺基隆山、太平洋與層疊山巒，開工前最後一次山頂野餐', remindBefore: 0, done: false },
+                { id: 's7_5', time: '11:30', type: 'spot', title: '原路下山返回牡丹站', transport: '步行', trainNo: '', note: '悠閒下山準備搭一站去雙溪', remindBefore: 0, done: false },
+                { id: 's7_6', time: '12:15', type: 'food', title: '雙溪老街・海山餅店', transport: '台鐵區間車', trainNo: '牡丹→雙溪(1站)', note: '買寒天布丁蛋糕並品嚐在地小吃', remindBefore: 0, done: false },
+                { id: 's7_7', time: '13:30', type: 'return', title: '雙溪站 → 汐止站', transport: '台鐵區間車', trainNo: '北上區間車 約13:30返家收心', note: '', remindBefore: 15, done: false }
+            ]
+        }
+    ];
+}
+
+// 內建單日輕裝隨身檢查清單（對應企劃手冊 5 大類）
+function getDefaultChecklist() {
+    return [
+        { id: 'c1', group: '1. 交通票卡與數位導航', text: 'TPASS 基北北桃都會通 / 悠遊卡（確認效期與餘額）', checked: false },
+        { id: 'c2', group: '1. 交通票卡與數位導航', text: '健保卡、身分證與現金零錢（約 500~1,000 元）', checked: false },
+        { id: 'c3', group: '1. 交通票卡與數位導航', text: '手機與必備 App（台鐵e訂通、離線 GPX 與離線地圖）', checked: false },
+        { id: 'c4', group: '1. 交通票卡與數位導航', text: '輕量行動電源與短充電線', checked: false },
+        { id: 'c5', group: '2. 穿著與冬春防風防雨', text: '透氣排汗底層衣＋保暖中層（洋蔥式穿搭）', checked: false },
+        { id: 'c6', group: '2. 穿著與冬春防風防雨', text: '輕量防風防潑水外套（山頂防風必備）', checked: false },
+        { id: 'c7', group: '2. 穿著與冬春防風防雨', text: '抓地力佳的防滑健行鞋或越野跑鞋', checked: false },
+        { id: 'c8', group: '2. 穿著與冬春防風防雨', text: '遮陽帽或保暖毛帽＋薄手套（防風 / Day6 拉繩用）', checked: false },
+        { id: 'c9', group: '2. 穿著與冬春防風防雨', text: '輕便雨衣或抗風折疊傘', checked: false },
+        { id: 'c10', group: '2. 穿著與冬春防風防雨', text: '小毛巾＋1 件備用乾爽排汗衣（夾鏈袋裝）', checked: false },
+        { id: 'c11', group: '3. 山頂野餐與水分補給', text: '500ml 保溫瓶（熱玄米茶 / 無糖綠茶 / 黑咖啡）', checked: false },
+        { id: 'c12', group: '3. 山頂野餐與水分補給', text: '600~1,000ml 常溫飲用水或運動飲料', checked: false },
+        { id: 'c13', group: '3. 山頂野餐與水分補給', text: '山頂主食（自製鹽飯糰 / 傳統飯糰 / 地瓜 / 水煮蛋）', checked: false },
+        { id: 'c14', group: '3. 山頂野餐與水分補給', text: '輕量行動糧（橘子、堅果、鹽糖、小包餅乾）', checked: false },
+        { id: 'c15', group: '3. 山頂野餐與水分補給', text: '濕紙巾、面紙與 1 個小型密封垃圾袋（無痕山林）', checked: false },
+        { id: 'c16', group: '4. 安全與舒適輔助裝備', text: '輕量折疊登山杖（1~2 支，選配）', checked: false },
+        { id: 'c17', group: '4. 安全與舒適輔助裝備', text: '簡易個人急救與常備藥品（OK繃、優碘、貼布）', checked: false },
+        { id: 'c18', group: '4. 安全與舒適輔助裝備', text: '小型防蚊液與護唇膏 / 防曬乳', checked: false },
+        { id: 'c19', group: '4. 安全與舒適輔助裝備', text: '輕量小手電筒或頭燈（穿越二坑隧道或備用）', checked: false },
+        { id: 'c20', group: '5. 出發前 10 分鐘最後確認', text: '確認前晚至當晨降雨狀況（大雨避開濕滑岩壁）', checked: false },
+        { id: 'c21', group: '5. 出發前 10 分鐘最後確認', text: '確認去回程台鐵區間車確切時刻（留意小站班距）', checked: false },
+        { id: 'c22', group: '5. 出發前 10 分鐘最後確認', text: '按「📤 分享」告知家人當日目標路線與預計返家時間', checked: false }
+    ];
+}
+
+function loadChecklist() {
+    try {
+        const raw = localStorage.getItem(CHECKLIST_STORAGE_KEY);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed) && parsed.length) return parsed;
+        }
+    } catch { /* ignore */ }
+    return getDefaultChecklist();
+}
+function saveChecklist(items) {
+    localStorage.setItem(CHECKLIST_STORAGE_KEY, JSON.stringify(items));
+}
+
+function injectPlanStyles() {
+    if (document.getElementById('tlPlanScopedStyles')) return;
+    const style = document.createElement('style');
+    style.id = 'tlPlanScopedStyles';
+    style.textContent = `
+      .storage-meter { flex-wrap: wrap; gap: 0.375rem; }
+      .cal-day { position: relative; }
+      .cal-day.has-plan::before {
+        content: '';
+        position: absolute;
+        top: 0.25rem;
+        right: 0.28rem;
+        width: 0.375rem;
+        height: 0.375rem;
+        border-radius: 999px;
+        background: #f97316;
+      }
+      .tl-next-banner {
+        display: none;
+        margin: 0.5rem 0.75rem 0;
+        padding: 0.625rem 0.875rem;
+        border-radius: 0.75rem;
+        background: linear-gradient(135deg, #ecfdf5, #f0fdf4);
+        border: 1px solid #86efac;
+        color: #14532d;
+        font-size: 0.875rem;
+        font-weight: 700;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        cursor: pointer;
+      }
+      .tl-next-banner.show { display: flex; }
+
+      .tl-plan-card {
+        margin: 0.5rem 0.75rem 0.75rem;
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        border-left: 4px solid #15803d;
+        border-radius: 0.875rem;
+        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+        overflow: hidden;
+      }
+      .tl-plan-head {
+        padding: 0.75rem 0.875rem;
+        background: #f0fdf4;
+        cursor: pointer;
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 0.5rem;
+      }
+      .tl-plan-title { font-size: 0.96rem; font-weight: 800; color: #14532d; line-height: 1.35; }
+      .tl-plan-sub { font-size: 0.8rem; color: #475569; margin-top: 0.25rem; line-height: 1.4; }
+      .tl-plan-badge {
+        flex-shrink: 0;
+        background: #dcfce7;
+        color: #166534;
+        font-size: 0.75rem;
+        font-weight: 700;
+        padding: 0.2rem 0.5rem;
+        border-radius: 999px;
+      }
+      .tl-plan-body { padding: 0.625rem 0.75rem 0.75rem; border-top: 1px solid #e2e8f0; }
+      .tl-plan-card.collapsed .tl-plan-body { display: none; }
+      .tl-plan-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.375rem;
+        margin-bottom: 0.625rem;
+      }
+      .tl-plan-btn {
+        border: 1px solid #cbd5e1;
+        background: #f8fafc;
+        color: #1e293b;
+        border-radius: 0.5rem;
+        padding: 0.35rem 0.6rem;
+        font-size: 0.8rem;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .tl-plan-btn.primary { background: #15803d; border-color: #15803d; color: #fff; }
+      .tl-plan-btn.blue { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
+      .tl-plan-btn.amber { background: #fffbeb; border-color: #fde68a; color: #b45309; }
+      .tl-plan-note {
+        background: #fffbeb;
+        border: 1px solid #fde68a;
+        color: #78350f;
+        border-radius: 0.5rem;
+        padding: 0.5rem 0.625rem;
+        font-size: 0.82rem;
+        line-height: 1.45;
+        margin-bottom: 0.625rem;
+      }
+      .tl-stop-list { display: flex; flex-direction: column; gap: 0.5rem; }
+      .tl-stop-item {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.5rem;
+        padding: 0.5rem;
+        border-radius: 0.625rem;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+      }
+      .tl-stop-item.is-done { background: #f0fdf4; border-color: #bbf7d0; }
+      .tl-stop-check {
+        flex-shrink: 0;
+        width: 1.5rem;
+        height: 1.5rem;
+        border-radius: 999px;
+        border: 2px solid #94a3b8;
+        background: #fff;
+        color: #fff;
+        font-size: 0.8rem;
+        font-weight: 800;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        margin-top: 0.1rem;
+      }
+      .tl-stop-item.is-done .tl-stop-check { background: #16a34a; border-color: #16a34a; }
+      .tl-stop-main { flex: 1; min-width: 0; }
+      .tl-stop-top { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem; font-weight: 700; color: #0f172a; font-size: 0.9rem; }
+      .tl-stop-time { color: #15803d; font-variant-numeric: tabular-nums; }
+      .tl-stop-item.is-done .tl-stop-name { text-decoration: line-through; color: #64748b; }
+      .tl-stop-pill {
+        display: inline-block;
+        margin-top: 0.25rem;
+        padding: 0.15rem 0.45rem;
+        border-radius: 0.375rem;
+        background: #e0f2fe;
+        color: #0369a1;
+        font-size: 0.78rem;
+        font-weight: 600;
+        line-height: 1.35;
+      }
+      .tl-stop-note { font-size: 0.8rem; color: #475569; margin-top: 0.25rem; line-height: 1.4; }
+      .tl-stop-tags { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.25rem; }
+      .tl-mini-tag { font-size: 0.72rem; padding: 0.1rem 0.4rem; border-radius: 999px; font-weight: 700; }
+      .tl-mini-tag.remind { background: #fef3c7; color: #92400e; }
+      .tl-mini-tag.photo { background: #dbeafe; color: #1d4ed8; }
+      .tl-stop-cam {
+        flex-shrink: 0;
+        border: 1px solid #bfdbfe;
+        background: #eff6ff;
+        color: #1d4ed8;
+        border-radius: 0.5rem;
+        padding: 0.35rem 0.5rem;
+        font-size: 0.8rem;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      /* 行程管理頁 & 編輯頁 */
+      .tl-plan-wrap { padding: 0.875rem; padding-bottom: 5rem; display: flex; flex-direction: column; gap: 0.75rem; }
+      .tl-plan-toolbar { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+      .tl-plan-bigbtn {
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        color: #0f172a;
+        border-radius: 0.75rem;
+        padding: 0.75rem 0.625rem;
+        font-size: 0.9rem;
+        font-weight: 700;
+        cursor: pointer;
+        text-align: center;
+      }
+      .tl-plan-bigbtn.green { background: #15803d; border-color: #15803d; color: #fff; }
+      .tl-plan-bigbtn.soft-green { background: #ecfdf5; border-color: #86efac; color: #166534; }
+      .tl-notify-card {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 0.75rem;
+        padding: 0.65rem 0.85rem;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        font-size: 0.85rem;
+        color: #334155;
+      }
+      .tl-plan-list-item {
+        background: #fff;
+        border: 1px solid #e2e8f0;
+        border-left: 4px solid #15803d;
+        border-radius: 0.75rem;
+        padding: 0.75rem;
+      }
+      .tl-plan-list-date { font-size: 0.82rem; font-weight: 800; color: #15803d; margin-bottom: 0.2rem; }
+      .tl-tpl-bar { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+      .tl-edit-section {
+        background: #fff;
+        border: 1px solid #e2e8f0;
+        border-radius: 0.75rem;
+        padding: 0.75rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.625rem;
+      }
+      .tl-field { display: flex; flex-direction: column; gap: 0.25rem; }
+      .tl-field label { font-size: 0.82rem; font-weight: 700; color: #334155; }
+      .tl-field input, .tl-field select, .tl-field textarea {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 0.55rem 0.65rem;
+        border: 1px solid #cbd5e1;
+        border-radius: 0.5rem;
+        font-size: 0.95rem;
+        background: #fff;
+        color: #0f172a;
+      }
+      .tl-field textarea { min-height: 4rem; resize: vertical; }
+      .tl-stop-editor {
+        background: #f8fafc;
+        border: 1px solid #cbd5e1;
+        border-radius: 0.75rem;
+        padding: 0.7rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+      }
+      .tl-stop-editor-row { display: grid; grid-template-columns: 7.2rem 1fr; gap: 0.5rem; }
+      .tl-chip-row { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+      .tl-chip {
+        border: 1px solid #cbd5e1;
+        background: #fff;
+        color: #334155;
+        border-radius: 999px;
+        padding: 0.2rem 0.55rem;
+        font-size: 0.75rem;
+        cursor: pointer;
+      }
+      .tl-stop-editor-foot {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.35rem;
+        padding-top: 0.35rem;
+        border-top: 1px dashed #cbd5e1;
+      }
+
+      /* 裝備檢查清單 Modal */
+      .tl-chk-modal {
+        position: fixed;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.55);
+        display: none;
+        align-items: flex-end;
+        justify-content: center;
+        z-index: 1200;
+      }
+      .tl-chk-modal.open { display: flex; }
+      .tl-chk-sheet {
+        background: #fff;
+        width: 100%;
+        max-width: 540px;
+        max-height: 85vh;
+        border-radius: 1.125rem 1.125rem 0 0;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      .tl-chk-head {
+        padding: 0.875rem 1rem;
+        border-bottom: 1px solid #e2e8f0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        background: #f0fdf4;
+      }
+      .tl-chk-body { padding: 0.75rem 1rem; overflow-y: auto; flex: 1; }
+      .tl-chk-group { font-size: 0.86rem; font-weight: 800; color: #166534; margin: 0.75rem 0 0.35rem; }
+      .tl-chk-item {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.55rem;
+        padding: 0.45rem 0;
+        border-bottom: 1px solid #f1f5f9;
+        font-size: 0.9rem;
+        cursor: pointer;
+      }
+      .tl-chk-item input { width: 1.15rem; height: 1.15rem; margin-top: 0.1rem; accent-color: #15803d; }
+      .tl-chk-item.checked span { text-decoration: line-through; color: #94a3b8; }
+      .tl-chk-foot {
+        padding: 0.75rem 1rem;
+        border-top: 1px solid #e2e8f0;
+        display: flex;
+        gap: 0.5rem;
+        background: #f8fafc;
+      }
+    `;
+    document.head.appendChild(style);
+}
+
+function buildShareText(plan) {
+    const lines = [
+        `📅 【${formatDayHeader(plan.date)} 行程報備】`,
+        `⛰️ ${plan.title || '未命名行程'}`
+    ];
+    if (plan.routeInfo) lines.push(`📏 路線：${plan.routeInfo}`);
+    if (plan.transportSummary) lines.push(`🚆 交通：${plan.transportSummary}`);
+    lines.push('');
+    (plan.stops || []).forEach((s) => {
+        const meta = getStopMeta(s.type);
+        const tr = [s.transport, s.trainNo].filter(Boolean).join(' · ');
+        lines.push(`${s.time || '--:--'} ${meta.icon} ${s.title}${tr ? `（${tr}）` : ''}`);
+        if (s.note) lines.push(`   ↳ ${s.note}`);
+    });
+    if (plan.notes) {
+        lines.push('');
+        lines.push(`💡 備註：${plan.notes}`);
+    }
+    return lines.join('\n');
+}
+
+async function sharePlanText(plan) {
+    const text = buildShareText(plan);
+    if (navigator.share) {
+        try {
+            await navigator.share({ title: plan.title || '行程報備', text });
+            return;
+        } catch (err) {
+            if (err && err.name === 'AbortError') return;
+        }
+    }
+    try {
+        await navigator.clipboard.writeText(text);
+        alert('已複製今日行程文字，直接貼到 LINE 即可傳給家人！');
+    } catch {
+        prompt('請複製以下行程文字傳給家人：', text);
+    }
+}
+
+function escapeIcsText(s) {
+    return String(s || '')
+        .replace(/\\/g, '\\\\')
+        .replace(/;/g, '\\;')
+        .replace(/,/g, '\\,')
+        .replace(/\r?\n/g, '\\n');
+}
+
+function exportPlanToICS(plan) {
+    const datePart = (plan.date || toDateStr(new Date())).replace(/-/g, '');
+    const stops = (plan.stops || []).filter((s) => s.time);
+    if (!stops.length) {
+        alert('此行程尚未設定任何站點時間，請先編輯並填入時間。');
+        return;
+    }
+
+    const nowStamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+    const lines = [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//YHC_PWA//TravelPlan//ZH',
+        'CALSCALE:GREGORIAN',
+        'METHOD:PUBLISH'
+    ];
+
+    stops.forEach((s, idx) => {
+        const [hh, mm] = (s.time || '08:00').split(':').map((n) => pad(Number(n) || 0));
+        const startMin = Number(hh) * 60 + Number(mm);
+        const endMin = Math.min(startMin + 30, 23 * 60 + 59);
+        const endHH = pad(Math.floor(endMin / 60));
+        const endMM = pad(endMin % 60);
+        const meta = getStopMeta(s.type);
+        const descParts = [
+            plan.title ? `行程：${plan.title}` : '',
+            s.transport || s.trainNo ? `交通：${[s.transport, s.trainNo].filter(Boolean).join(' ')}` : '',
+            s.note ? `備註：${s.note}` : ''
+        ].filter(Boolean);
+
+        lines.push('BEGIN:VEVENT');
+        lines.push(`UID:${plan.id || datePart}_${idx}@yhc-pwa`);
+        lines.push(`DTSTAMP:${nowStamp}`);
+        lines.push(`DTSTART:${datePart}T${hh}${mm}00`);
+        lines.push(`DTEND:${datePart}T${endHH}${endMM}00`);
+        lines.push(`SUMMARY:${escapeIcsText(`${meta.icon} ${s.title}`)}`);
+        if (descParts.length) lines.push(`DESCRIPTION:${escapeIcsText(descParts.join('\n'))}`);
+        lines.push(`LOCATION:${escapeIcsText(s.title)}`);
+
+        const remind = Number(s.remindBefore || 0);
+        if (remind > 0) {
+            lines.push('BEGIN:VALARM');
+            lines.push('ACTION:DISPLAY');
+            lines.push(`DESCRIPTION:${escapeIcsText(`即將出發：${s.title} (${s.time})`)}`);
+            lines.push(`TRIGGER:-PT${remind}M`);
+            lines.push('END:VALARM');
+        }
+        lines.push('END:VEVENT');
+    });
+
+    lines.push('END:VCALENDAR');
+    const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `YHC行程_${plan.date}.ics`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    alert(`已產生「${plan.date}」行事曆提醒檔！\n打開下載的 .ics 檔加入手機行事曆後，即使鎖屏或在山中沒網路也會準時響鈴提醒。`);
 }
 
 function detectLocationText() {
@@ -98,6 +687,8 @@ async function exportPhotosToDevice(items) {
 }
 
 export async function mount(container, { openModuleSwitcher }) {
+    injectPlanStyles();
+
     container.innerHTML = `
     <section id="tlListView" class="view active">
       <header class="topbar">
@@ -125,7 +716,7 @@ export async function mount(container, { openModuleSwitcher }) {
       </div>
 
       <div id="tlSearchBar" class="search-bar">
-        <input type="search" id="tlSearchInput" placeholder="搜尋地點、標題或重點備忘錄..." />
+        <input type="search" id="tlSearchInput" placeholder="搜尋地點、標題、行程或重點備忘錄..." />
       </div>
 
       <div class="summary-card">
@@ -142,7 +733,9 @@ export async function mount(container, { openModuleSwitcher }) {
         </div>
         <div class="storage-meter">
           <span id="tlStorageInfo">本機空間偵測中...</span>
-          <div style="display:flex;gap:0.375rem;">
+          <div style="display:flex;flex-wrap:wrap;gap:0.375rem;">
+            <button type="button" id="tlOpenPlans" class="clean-link" style="color:#15803d;border-color:#86efac;background:#f0fdf4;">🗓️ 行程</button>
+            <button type="button" id="tlOpenChecklist" class="clean-link">🎒 裝備</button>
             <button type="button" id="tlOpenExport" class="clean-link">📥 匯出</button>
             <button type="button" id="tlToggleBatch" class="clean-link">🧹 整理</button>
           </div>
@@ -157,6 +750,8 @@ export async function mount(container, { openModuleSwitcher }) {
         <button id="tlNext" title="往後一天或一個月">▶</button>
       </div>
 
+      <div id="tlNextStopBanner" class="tl-next-banner"></div>
+
       <main id="tlTimeline" class="timeline"></main>
 
       <nav class="bottom-bar">
@@ -166,6 +761,81 @@ export async function mount(container, { openModuleSwitcher }) {
         <button class="nav-item" id="tlNavToday"><span class="ico">📅</span><span>今天</span></button>
         <button class="nav-item" id="tlNavSearch"><span class="ico">🔍</span><span>搜尋</span></button>
       </nav>
+    </section>
+
+    <section id="tlPlanListView" class="view">
+      <header class="topbar">
+        <button class="icon-btn" id="tlPlanBack">←</button>
+        <div class="topbar-title">行程預定管理</div>
+        <button class="pill-btn" id="tlPlanAddTop">＋新增</button>
+      </header>
+      <div class="tl-plan-wrap">
+        <div class="tl-plan-toolbar">
+          <button type="button" class="tl-plan-bigbtn green" id="tlPlanNewBtn">＋ 新增單日行程</button>
+          <button type="button" class="tl-plan-bigbtn soft-green" id="tlPlanLoadSpring">🌸 載入春節 7 日企劃</button>
+          <button type="button" class="tl-plan-bigbtn" id="tlPlanImportBtn">📥 匯入 JSON 行程</button>
+          <button type="button" class="tl-plan-bigbtn" id="tlPlanExportBtn">📤 匯出全部行程</button>
+        </div>
+        <input type="file" id="tlPlanFileInput" accept="application/json,.json" style="display:none;" />
+
+        <div class="tl-notify-card">
+          <div>
+            <strong>🔔 開啟 App 前景時間提醒</strong>
+            <div style="font-size:0.78rem;color:#64748b;margin-top:0.15rem;">離線／鎖屏請用單日卡片的「行事曆提醒」最穩妥</div>
+          </div>
+          <button type="button" id="tlToggleNotify" class="tl-plan-btn">未開啟</button>
+        </div>
+
+        <div id="tlPlanListContainer" style="display:flex;flex-direction:column;gap:0.65rem;"></div>
+      </div>
+    </section>
+
+    <section id="tlPlanEditView" class="view">
+      <header class="topbar">
+        <button class="icon-btn" id="tlPlanEditCancel">✕</button>
+        <div class="topbar-title" id="tlPlanEditTitle">新增行程預定</div>
+        <button class="pill-btn" id="tlPlanEditSave">儲存</button>
+      </header>
+      <div class="tl-plan-wrap">
+        <div class="tl-tpl-bar">
+          <button type="button" class="tl-plan-btn primary" id="tlTplHike">🥾 套用低山健行 5 站範本</button>
+          <button type="button" class="tl-plan-btn blue" id="tlTplDayTrip">🚃 套用輕鬆一日遊範本</button>
+        </div>
+
+        <div class="tl-edit-section">
+          <div class="tl-field">
+            <label for="tlPE_Date">預定日期</label>
+            <input type="date" id="tlPE_Date" />
+          </div>
+          <div class="tl-field">
+            <label for="tlPE_Title">行程標題</label>
+            <input type="text" id="tlPE_Title" placeholder="例如：【Day 2 除夕】山佳→大榕樹→鶯歌" />
+          </div>
+          <div class="tl-field">
+            <label for="tlPE_Route">路線資訊（步程 / 距離 / 海拔）</label>
+            <input type="text" id="tlPE_Route" placeholder="例如：A進B出約 3 小時 · 7.6 km · 海拔 375m" />
+          </div>
+          <div class="tl-field">
+            <label for="tlPE_Transport">主交通摘要</label>
+            <input type="text" id="tlPE_Transport" placeholder="例如：台鐵區間車 (TPASS 適用)" />
+          </div>
+          <div class="tl-field">
+            <label for="tlPE_Notes">路線亮點與行前提醒</label>
+            <textarea id="tlPE_Notes" placeholder="例如：林間岔路多留意軌跡、山頂風大帶防風外套..."></textarea>
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:0 0.25rem;">
+          <strong style="font-size:0.95rem;color:#0f172a;">📍 細緻時間軸節點（搭車→登山口→山頂→下山）</strong>
+        </div>
+
+        <div id="tlPE_StopsList" style="display:flex;flex-direction:column;gap:0.65rem;"></div>
+
+        <button type="button" class="tl-plan-bigbtn soft-green" id="tlPE_AddStop">＋ 新增一個行程節點</button>
+        <div id="tlPE_DeleteWrap" style="display:none;margin-top:0.5rem;">
+          <button type="button" class="danger-btn" id="tlPE_Delete" style="width:100%;">刪除這一天行程</button>
+        </div>
+      </div>
     </section>
 
     <div id="tlCalModal" class="cal-modal">
@@ -180,7 +850,7 @@ export async function mount(container, { openModuleSwitcher }) {
         </div>
         <div id="tlCalGrid" class="cal-grid"></div>
         <div class="cal-foot">
-          <span>🔵 藍點代表該日有照片</span>
+          <span>🔵 有照片 · 🟠 有行程</span>
           <button type="button" class="cal-nav-btn" id="tlCalClose">關閉</button>
         </div>
       </div>
@@ -207,6 +877,23 @@ export async function mount(container, { openModuleSwitcher }) {
         </label>
         <div id="tlExpSummary" class="export-summary"></div>
         <div id="tlExpBatchList" class="export-batch-list"></div>
+      </div>
+    </div>
+
+    <div id="tlChecklistModal" class="tl-chk-modal">
+      <div class="tl-chk-sheet">
+        <div class="tl-chk-head">
+          <div>
+            <strong style="font-size:1rem;color:#14532d;">🎒 單日輕裝隨身檢查清單</strong>
+            <div id="tlChkProgress" style="font-size:0.8rem;color:#166534;margin-top:0.15rem;">已完成 0 / 22 項</div>
+          </div>
+          <button type="button" id="tlCloseChecklist" style="border:none;background:#fff;border-radius:999px;width:2rem;height:2rem;font-size:1rem;cursor:pointer;">✕</button>
+        </div>
+        <div id="tlChkBody" class="tl-chk-body"></div>
+        <div class="tl-chk-foot">
+          <button type="button" class="tl-plan-btn" id="tlChkAddItem" style="flex:1;">＋ 新增自訂裝備</button>
+          <button type="button" class="tl-plan-btn amber" id="tlChkReset">🔄 全部重置</button>
+        </div>
       </div>
     </div>
 
@@ -277,6 +964,7 @@ export async function mount(container, { openModuleSwitcher }) {
     let searchQuery = '';
     let editingId = null;
     let editingSavedToPhone = false;
+    let editingPlanMeta = { planId: '', stopId: '' };
     let currentPhoto = '';
     let preferBox = true;
 
@@ -284,7 +972,20 @@ export async function mount(container, { openModuleSwitcher }) {
     let selectedIds = new Set();
     let currentVisibleIds = [];
     let cachedRecords = [];
+    let cachedPlans = [];
     let exportScope = 'month';
+    let expandedPlanDates = new Set();
+    let editingPlanId = null;
+    let editingPlanReturnView = 'tlListView';
+    let draftStops = [];
+    let notifiedStopKeys = new Set();
+
+    function showView(viewId) {
+        ['tlListView', 'tlFormView', 'tlPlanListView', 'tlPlanEditView'].forEach((id) => {
+            $(id).classList.toggle('active', id === viewId);
+        });
+        window.scrollTo({ top: 0, behavior: 'instant' });
+    }
 
     let fontIdx = Number(localStorage.getItem('yhc_font_idx') || 0) % FONT_MODES.length;
     function applyFontMode() {
@@ -333,14 +1034,177 @@ export async function mount(container, { openModuleSwitcher }) {
         $('tlAll').classList.toggle('active', filterMode === 'month');
     }
 
+    function updateNextStopBannerAndNotify() {
+        const banner = $('tlNextStopBanner');
+        const now = new Date();
+        const todayStr = toDateStr(now);
+        const todayPlan = cachedPlans.find((p) => p.date === todayStr);
+        if (!todayPlan || !(todayPlan.stops || []).length) {
+            banner.classList.remove('show');
+            return;
+        }
+
+        const nowMins = now.getHours() * 60 + now.getMinutes();
+        const notifyOn = localStorage.getItem(NOTIFY_PREF_KEY) === '1';
+        let upcoming = null;
+
+        (todayPlan.stops || []).forEach((s) => {
+            if (!s.time) return;
+            const [hh, mm] = s.time.split(':').map(Number);
+            const stopMins = hh * 60 + mm;
+            const diff = stopMins - nowMins;
+
+            if (!s.done && diff >= -10 && (!upcoming || diff < upcoming.diff)) {
+                upcoming = { stop: s, diff };
+            }
+
+            const remind = Number(s.remindBefore || 0);
+            const key = `${todayStr}_${s.id}`;
+            if (notifyOn && !s.done && remind > 0 && diff <= remind && diff >= 0 && !notifiedStopKeys.has(key)) {
+                notifiedStopKeys.add(key);
+                const msg = `${s.time} ${s.title}${s.trainNo ? ` (${s.trainNo})` : ''}`;
+                if ('Notification' in window && Notification.permission === 'granted') {
+                    new Notification(`⏰ 行程提醒（還有 ${diff} 分鐘）`, { body: msg });
+                }
+            }
+        });
+
+        if (!upcoming) {
+            banner.classList.remove('show');
+            return;
+        }
+
+        const meta = getStopMeta(upcoming.stop.type);
+        const diffText = upcoming.diff > 0
+            ? `還有 ${upcoming.diff} 分鐘`
+            : upcoming.diff === 0 ? '就是現在' : `已過 ${Math.abs(upcoming.diff)} 分鐘`;
+        banner.innerHTML = `
+          <span>⏰ 下一站 ${escapeHtml(upcoming.stop.time)} ${meta.icon} ${escapeHtml(upcoming.stop.title)}</span>
+          <span style="flex-shrink:0;background:#15803d;color:#fff;padding:0.15rem 0.5rem;border-radius:999px;font-size:0.78rem;">${diffText}</span>
+        `;
+        banner.classList.add('show');
+        banner.onclick = () => {
+            selectedDate = new Date();
+            viewDate = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1);
+            filterMode = 'day';
+            expandedPlanDates.add(todayStr);
+            refresh();
+        };
+    }
+
+    function buildPlanCardElement(plan, dayPhotos, defaultExpanded) {
+        const isExpanded = defaultExpanded || expandedPlanDates.has(plan.date);
+        const stops = plan.stops || [];
+        const doneCount = stops.filter((s) => s.done).length;
+
+        const card = document.createElement('div');
+        card.className = `tl-plan-card${isExpanded ? '' : ' collapsed'}`;
+
+        const stopsHtml = stops.map((s) => {
+            const meta = getStopMeta(s.type);
+            const trText = [s.transport, s.trainNo].filter(Boolean).join(' · ');
+            const linkedPhotos = dayPhotos.filter((r) => r.stopId === s.id).length;
+            const remindTag = Number(s.remindBefore || 0) > 0
+                ? `<span class="tl-mini-tag remind">🔔 前${s.remindBefore}分</span>` : '';
+            const photoTag = linkedPhotos > 0
+                ? `<span class="tl-mini-tag photo">📸 已拍 ${linkedPhotos} 張</span>` : '';
+
+            return `
+              <div class="tl-stop-item${s.done ? ' is-done' : ''}" data-stop-id="${escapeHtml(s.id)}">
+                <button type="button" class="tl-stop-check" title="打卡標記完成">${s.done ? '✓' : ''}</button>
+                <div class="tl-stop-main">
+                  <div class="tl-stop-top">
+                    <span class="tl-stop-time">${escapeHtml(s.time || '--:--')}</span>
+                    <span>${meta.icon}</span>
+                    <span class="tl-stop-name">${escapeHtml(s.title || '未命名站點')}</span>
+                  </div>
+                  ${trText ? `<div class="tl-stop-pill">🚆 ${escapeHtml(trText)}</div>` : ''}
+                  ${s.note ? `<div class="tl-stop-note">${escapeHtml(s.note)}</div>` : ''}
+                  ${(remindTag || photoTag) ? `<div class="tl-stop-tags">${remindTag}${photoTag}</div>` : ''}
+                </div>
+                <button type="button" class="tl-stop-cam" title="為這一站拍照記事">📷 拍照</button>
+              </div>
+            `;
+        }).join('');
+
+        card.innerHTML = `
+          <div class="tl-plan-head">
+            <div style="min-width:0;">
+              <div class="tl-plan-title">🗓️ ${escapeHtml(plan.title || '預定行程')}</div>
+              <div class="tl-plan-sub">${escapeHtml([plan.routeInfo, plan.transportSummary].filter(Boolean).join(' ｜ ') || '點擊展開查看行程時間軸')}</div>
+            </div>
+            <span class="tl-plan-badge">${doneCount}/${stops.length} 站 ${isExpanded ? '▾' : '▸'}</span>
+          </div>
+          <div class="tl-plan-body">
+            <div class="tl-plan-actions">
+              <button type="button" class="tl-plan-btn primary" data-act="share">📤 分享行程</button>
+              <button type="button" class="tl-plan-btn amber" data-act="ics">🔔 行事曆提醒</button>
+              <button type="button" class="tl-plan-btn" data-act="checklist">🎒 裝備</button>
+              <button type="button" class="tl-plan-btn blue" data-act="edit">✏️ 編輯</button>
+            </div>
+            ${plan.notes ? `<div class="tl-plan-note">💡 ${escapeHtml(plan.notes)}</div>` : ''}
+            <div class="tl-stop-list">${stopsHtml || '<div style="color:#64748b;font-size:0.85rem;">尚未新增站點，請點「✏️ 編輯」加入。</div>'}</div>
+          </div>
+        `;
+
+        card.querySelector('.tl-plan-head').addEventListener('click', () => {
+            const collapsed = card.classList.toggle('collapsed');
+            if (collapsed) expandedPlanDates.delete(plan.date);
+            else expandedPlanDates.add(plan.date);
+            card.querySelector('.tl-plan-badge').textContent = `${doneCount}/${stops.length} 站 ${collapsed ? '▸' : '▾'}`;
+        });
+
+        card.querySelector('[data-act="share"]').addEventListener('click', () => sharePlanText(plan));
+        card.querySelector('[data-act="ics"]').addEventListener('click', () => exportPlanToICS(plan));
+        card.querySelector('[data-act="checklist"]').addEventListener('click', openChecklistModal);
+        card.querySelector('[data-act="edit"]').addEventListener('click', () => openPlanEditor(plan, 'tlListView'));
+
+        card.querySelectorAll('.tl-stop-item').forEach((el) => {
+            const sid = el.dataset.stopId;
+            const stopObj = stops.find((s) => s.id === sid);
+            if (!stopObj) return;
+
+            el.querySelector('.tl-stop-check').addEventListener('click', async () => {
+                stopObj.done = !stopObj.done;
+                await saveRecord(PLAN_MODULE_ID, plan);
+                await refresh();
+            });
+
+            el.querySelector('.tl-stop-cam').addEventListener('click', () => {
+                const meta = getStopMeta(stopObj.type);
+                openForm(null, {
+                    title: stopObj.title,
+                    location: stopObj.title,
+                    trip: plan.title,
+                    category: meta.defaultCat,
+                    dateStr: plan.date,
+                    timeStr: stopObj.time,
+                    planId: plan.id,
+                    stopId: stopObj.id
+                });
+            });
+        });
+
+        return card;
+    }
+
     async function refresh() {
         await updateStorageUI();
         updateNavButtons();
-        const records = await getRecordsByModule(MODULE_ID);
+
+        const [records, plans] = await Promise.all([
+            getRecordsByModule(MODULE_ID),
+            getRecordsByModule(PLAN_MODULE_ID)
+        ]);
         records.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+        plans.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
         cachedRecords = records;
+        cachedPlans = plans;
+
+        updateNextStopBannerAndNotify();
 
         const y = viewDate.getFullYear(), m = viewDate.getMonth();
+        const monthPrefix = `${y}-${pad(m + 1)}`;
         const selStr = toDateStr(selectedDate);
         const monthRecs = records.filter((r) => {
             const d = new Date(r.timestamp);
@@ -370,20 +1234,52 @@ export async function mount(container, { openModuleSwitcher }) {
             : '-';
 
         let list = scopeRecs;
+        let matchedPlans = filterMode === 'day'
+            ? plans.filter((p) => p.date === selStr)
+            : plans.filter((p) => (p.date || '').startsWith(monthPrefix));
+
         if (searchQuery.trim()) {
             const q = searchQuery.trim().toLowerCase();
             list = records.filter((r) =>
                 (r.title || '').toLowerCase().includes(q) ||
                 (r.location || '').toLowerCase().includes(q) ||
+                (r.trip || '').toLowerCase().includes(q) ||
                 (r.memo || '').toLowerCase().includes(q)
+            );
+            matchedPlans = plans.filter((p) =>
+                (p.title || '').toLowerCase().includes(q) ||
+                (p.notes || '').toLowerCase().includes(q) ||
+                (p.stops || []).some((s) =>
+                    (s.title || '').toLowerCase().includes(q) ||
+                    (s.note || '').toLowerCase().includes(q) ||
+                    (s.trainNo || '').toLowerCase().includes(q)
+                )
             );
         }
 
         currentVisibleIds = list.map((r) => r.id);
         const tl = $('tlTimeline');
-        if (list.length === 0) {
+
+        if (list.length === 0 && matchedPlans.length === 0) {
             const emptyMsg = filterMode === 'day' ? `${formatDayHeader(selStr)} 沒有拍照紀錄` : '目前沒有拍照紀錄';
-            tl.innerHTML = `<div class="empty-state">${emptyMsg}<br>點擊下方「＋新增」開始拍照</div>`;
+            tl.innerHTML = `
+              <div class="empty-state">
+                ${emptyMsg}<br>點擊下方「＋新增」開始拍照
+                <div style="margin-top:0.85rem;">
+                  <button type="button" id="tlEmptyPlanBtn" class="tl-plan-btn primary">🗓️ 規劃或匯入行程</button>
+                </div>
+              </div>
+            `;
+            const emptyBtn = tl.querySelector('#tlEmptyPlanBtn');
+            if (emptyBtn) {
+                emptyBtn.addEventListener('click', () => {
+                    if (filterMode === 'day') {
+                        openPlanEditor({ date: selStr }, 'tlListView');
+                    } else {
+                        openPlanManager();
+                    }
+                });
+            }
             return;
         }
 
@@ -394,12 +1290,31 @@ export async function mount(container, { openModuleSwitcher }) {
             groups.get(day).push(r);
         });
 
+        const planMap = new Map();
+        matchedPlans.forEach((p) => planMap.set(p.date, p));
+
+        const allDays = Array.from(new Set([...groups.keys(), ...planMap.keys()]));
+        // 若該區間只有未來行程尚未拍照，採日期升冪(Day1->Day7)較好閱讀；已有照片則維持最新在上
+        if (list.length === 0) allDays.sort((a, b) => a.localeCompare(b));
+        else allDays.sort((a, b) => b.localeCompare(a));
+
         tl.innerHTML = '';
-        groups.forEach((items, day) => {
+        allDays.forEach((day) => {
+            const items = groups.get(day) || [];
+            const plan = planMap.get(day);
+
             const header = document.createElement('div');
             header.className = 'day-header';
-            header.innerHTML = `<span>${formatDayHeader(day)}</span><span class="day-badge">${items.length} 張</span>`;
+            const badgeText = plan && items.length === 0
+                ? '🗓️ 已排行程'
+                : `${items.length} 張${plan ? ' · 🗓️' : ''}`;
+            header.innerHTML = `<span>${formatDayHeader(day)}</span><span class="day-badge">${badgeText}</span>`;
             tl.appendChild(header);
+
+            if (plan) {
+                const defaultExpanded = filterMode === 'day' || (allDays.length === 1);
+                tl.appendChild(buildPlanCardElement(plan, items, defaultExpanded));
+            }
 
             items.forEach((item) => {
                 const row = document.createElement('div');
@@ -434,11 +1349,289 @@ export async function mount(container, { openModuleSwitcher }) {
         });
     }
 
+    // ===== 行程管理頁 =====
+    function updateNotifyButtonUI() {
+        const btn = $('tlToggleNotify');
+        const on = localStorage.getItem(NOTIFY_PREF_KEY) === '1' && ('Notification' in window) && Notification.permission === 'granted';
+        btn.textContent = on ? '✓ 已開啟' : '開啟提醒';
+        btn.classList.toggle('primary', on);
+    }
+
+    function renderPlanManagerList() {
+        updateNotifyButtonUI();
+        const box = $('tlPlanListContainer');
+        if (!cachedPlans.length) {
+            box.innerHTML = `
+              <div style="text-align:center;color:#64748b;padding:2rem 1rem;background:#fff;border-radius:0.75rem;border:1px dashed #cbd5e1;">
+                目前還沒有預定行程<br>可點上方「🌸 載入春節 7 日企劃」一鍵建立，或「＋ 新增單日行程」
+              </div>
+            `;
+            return;
+        }
+
+        box.innerHTML = '';
+        cachedPlans.forEach((p) => {
+            const stops = p.stops || [];
+            const done = stops.filter((s) => s.done).length;
+            const item = document.createElement('div');
+            item.className = 'tl-plan-list-item';
+            item.innerHTML = `
+              <div class="tl-plan-list-date">${formatDayHeader(p.date)} · ${done}/${stops.length} 站</div>
+              <div style="font-weight:800;font-size:0.96rem;color:#0f172a;line-height:1.35;">${escapeHtml(p.title)}</div>
+              ${p.routeInfo ? `<div style="font-size:0.8rem;color:#475569;margin-top:0.2rem;">${escapeHtml(p.routeInfo)}</div>` : ''}
+              <div style="display:flex;flex-wrap:wrap;gap:0.375rem;margin-top:0.6rem;">
+                <button type="button" class="tl-plan-btn primary" data-act="goto">📅 查看當日</button>
+                <button type="button" class="tl-plan-btn blue" data-act="edit">✏️ 編輯</button>
+                <button type="button" class="tl-plan-btn" data-act="copy">📋 複製改期</button>
+                <button type="button" class="tl-plan-btn" data-act="share">📤 分享</button>
+                <button type="button" class="tl-plan-btn amber" data-act="ics">🔔 提醒</button>
+              </div>
+            `;
+            item.querySelector('[data-act="goto"]').addEventListener('click', () => {
+                const [y, m, d] = p.date.split('-').map(Number);
+                selectedDate = new Date(y, m - 1, d);
+                viewDate = new Date(y, m - 1, 1);
+                filterMode = 'day';
+                expandedPlanDates.add(p.date);
+                showView('tlListView');
+                refresh();
+            });
+            item.querySelector('[data-act="edit"]').addEventListener('click', () => openPlanEditor(p, 'tlPlanListView'));
+            item.querySelector('[data-act="copy"]').addEventListener('click', async () => {
+                const newDate = prompt('要將此行程複製到哪一天？（格式 YYYY-MM-DD）', toDateStr(new Date()));
+                if (!newDate || !/^\d{4}-\d{2}-\d{2}$/.test(newDate.trim())) {
+                    if (newDate !== null) alert('日期格式請輸入 YYYY-MM-DD，例如 2027-02-14');
+                    return;
+                }
+                const clone = JSON.parse(JSON.stringify(p));
+                clone.id = `plan_${newDate.trim()}_${Date.now()}`;
+                clone.date = newDate.trim();
+                clone.stops = (clone.stops || []).map((s, idx) => ({ ...s, id: `st_${Date.now()}_${idx}`, done: false }));
+                await saveRecord(PLAN_MODULE_ID, clone);
+                await refresh();
+                renderPlanManagerList();
+                alert(`已複製行程到 ${clone.date}！`);
+            });
+            item.querySelector('[data-act="share"]').addEventListener('click', () => sharePlanText(p));
+            item.querySelector('[data-act="ics"]').addEventListener('click', () => exportPlanToICS(p));
+            box.appendChild(item);
+        });
+    }
+
+    function openPlanManager() {
+        renderPlanManagerList();
+        showView('tlPlanListView');
+    }
+
+    // ===== 行程編輯頁 =====
+    function renderDraftStops() {
+        const listEl = $('tlPE_StopsList');
+        listEl.innerHTML = '';
+
+        draftStops.forEach((s, idx) => {
+            const card = document.createElement('div');
+            card.className = 'tl-stop-editor';
+
+            const typeOpts = STOP_TYPES.map((t) =>
+                `<option value="${t.value}"${s.type === t.value ? ' selected' : ''}>${t.icon} ${t.label}</option>`
+            ).join('');
+
+            const remindOpts = [
+                { v: 0, l: '不設提醒' },
+                { v: 10, l: '提前 10 分鐘' },
+                { v: 15, l: '提前 15 分鐘' },
+                { v: 20, l: '提前 20 分鐘' },
+                { v: 30, l: '提前 30 分鐘' },
+                { v: 60, l: '提前 1 小時' }
+            ].map((o) => `<option value="${o.v}"${Number(s.remindBefore || 0) === o.v ? ' selected' : ''}>🔔 ${o.l}</option>`).join('');
+
+            const quickChips = QUICK_TRANSPORTS.map((t) =>
+                `<button type="button" class="tl-chip" data-tr="${t}">${t}</button>`
+            ).join('');
+
+            card.innerHTML = `
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <strong style="font-size:0.85rem;color:#15803d;">第 ${idx + 1} 站</strong>
+                <select class="pe-remind" style="padding:0.25rem 0.45rem;border:1px solid #cbd5e1;border-radius:0.4rem;font-size:0.8rem;">${remindOpts}</select>
+              </div>
+              <div class="tl-stop-editor-row">
+                <div class="tl-field">
+                  <label>時間</label>
+                  <input type="time" class="pe-time" value="${escapeHtml(s.time || '')}" />
+                </div>
+                <div class="tl-field">
+                  <label>節點類型</label>
+                  <select class="pe-type">${typeOpts}</select>
+                </div>
+              </div>
+              <div class="tl-field">
+                <label>地點 / 站名</label>
+                <input type="text" class="pe-title" value="${escapeHtml(s.title || '')}" placeholder="例如：汐止站 → 山佳站、百年大榕樹觀景台" />
+              </div>
+              <div class="tl-field">
+                <label>交通工具（可點下方快捷鈕）</label>
+                <input type="text" class="pe-transport" value="${escapeHtml(s.transport || '')}" placeholder="選填：台鐵區間車 / 步行 / 捷運" />
+                <div class="tl-chip-row">${quickChips}</div>
+              </div>
+              <div class="tl-field">
+                <label>班次 / 車次（前晚查好可直接填）</label>
+                <input type="text" class="pe-train" value="${escapeHtml(s.trainNo || '')}" placeholder="選填：例如 1137次 07:42（往中壢）" />
+              </div>
+              <div class="tl-field">
+                <label>備註 / 補給提醒</label>
+                <input type="text" class="pe-note" value="${escapeHtml(s.note || '')}" placeholder="選填：吃飯糰與熱茶、注意拉繩防滑..." />
+              </div>
+              <div class="tl-stop-editor-foot">
+                <div style="display:flex;gap:0.35rem;">
+                  <button type="button" class="tl-plan-btn" data-act="up" ${idx === 0 ? 'disabled' : ''}>▲ 上移</button>
+                  <button type="button" class="tl-plan-btn" data-act="down" ${idx === draftStops.length - 1 ? 'disabled' : ''}>▼ 下移</button>
+                  <button type="button" class="tl-plan-btn" data-act="insert">＋ 下方插入</button>
+                </div>
+                <button type="button" class="tl-plan-btn" data-act="del" style="color:#dc2626;border-color:#fecaca;background:#fef2f2;">✕ 移除</button>
+              </div>
+            `;
+
+            card.querySelector('.pe-time').addEventListener('input', (e) => { s.time = e.target.value; });
+            card.querySelector('.pe-type').addEventListener('change', (e) => { s.type = e.target.value; });
+            card.querySelector('.pe-title').addEventListener('input', (e) => { s.title = e.target.value; });
+            const trInput = card.querySelector('.pe-transport');
+            trInput.addEventListener('input', (e) => { s.transport = e.target.value; });
+            card.querySelectorAll('.tl-chip').forEach((chip) => {
+                chip.addEventListener('click', () => {
+                    s.transport = chip.dataset.tr;
+                    trInput.value = s.transport;
+                });
+            });
+            card.querySelector('.pe-train').addEventListener('input', (e) => { s.trainNo = e.target.value; });
+            card.querySelector('.pe-note').addEventListener('input', (e) => { s.note = e.target.value; });
+            card.querySelector('.pe-remind').addEventListener('change', (e) => { s.remindBefore = Number(e.target.value); });
+
+            card.querySelector('[data-act="up"]').addEventListener('click', () => {
+                if (idx > 0) {
+                    [draftStops[idx - 1], draftStops[idx]] = [draftStops[idx], draftStops[idx - 1]];
+                    renderDraftStops();
+                }
+            });
+            card.querySelector('[data-act="down"]').addEventListener('click', () => {
+                if (idx < draftStops.length - 1) {
+                    [draftStops[idx], draftStops[idx + 1]] = [draftStops[idx + 1], draftStops[idx]];
+                    renderDraftStops();
+                }
+            });
+            card.querySelector('[data-act="insert"]').addEventListener('click', () => {
+                draftStops.splice(idx + 1, 0, {
+                    id: `st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                    time: s.time || '10:00',
+                    type: 'spot',
+                    title: '',
+                    transport: '',
+                    trainNo: '',
+                    note: '',
+                    remindBefore: 0,
+                    done: false
+                });
+                renderDraftStops();
+            });
+            card.querySelector('[data-act="del"]').addEventListener('click', () => {
+                draftStops.splice(idx, 1);
+                renderDraftStops();
+            });
+
+            listEl.appendChild(card);
+        });
+    }
+
+    function applyStopTemplate(kind) {
+        if (draftStops.length && !confirm('套用範本會覆蓋目前的站點列表，確定套用嗎？')) return;
+        const ts = Date.now();
+        if (kind === 'hike') {
+            draftStops = [
+                { id: `st_${ts}_1`, time: '07:45', type: 'transport', title: '汐止站 → 起點車站', transport: '台鐵區間車', trainNo: '', note: '持 TPASS 搭車', remindBefore: 20, done: false },
+                { id: `st_${ts}_2`, time: '08:40', type: 'trailhead', title: '登山步道入口', transport: '步行', trainNo: '', note: '', remindBefore: 0, done: false },
+                { id: `st_${ts}_3`, time: '10:00', type: 'summit', title: '山頂觀景台', transport: '', trainNo: '', note: '享用自製飯糰與熱茶', remindBefore: 0, done: false },
+                { id: `st_${ts}_4`, time: '11:40', type: 'food', title: '下山老街補給', transport: '', trainNo: '', note: '在地小吃 / 午餐', remindBefore: 0, done: false },
+                { id: `st_${ts}_5`, time: '12:45', type: 'return', title: '返程車站 → 汐止站', transport: '台鐵區間車', trainNo: '', note: '下山前 15 分鐘確認班次', remindBefore: 15, done: false }
+            ];
+        } else {
+            draftStops = [
+                { id: `st_${ts}_1`, time: '08:30', type: 'transport', title: '出發前往目的地', transport: '台鐵區間車', trainNo: '', note: '', remindBefore: 20, done: false },
+                { id: `st_${ts}_2`, time: '09:30', type: 'spot', title: '上午散步景點', transport: '步行', trainNo: '', note: '', remindBefore: 0, done: false },
+                { id: `st_${ts}_3`, time: '12:00', type: 'food', title: '在地午餐', transport: '', trainNo: '', note: '', remindBefore: 0, done: false },
+                { id: `st_${ts}_4`, time: '14:00', type: 'spot', title: '下午慢遊景點', transport: '步行', trainNo: '', note: '', remindBefore: 0, done: false },
+                { id: `st_${ts}_5`, time: '16:30', type: 'return', title: '搭車返家', transport: '台鐵區間車', trainNo: '', note: '', remindBefore: 15, done: false }
+            ];
+        }
+        renderDraftStops();
+    }
+
+    function openPlanEditor(plan = null, returnView = 'tlPlanListView') {
+        editingPlanReturnView = returnView;
+        const isExisting = Boolean(plan && plan.id);
+        editingPlanId = isExisting ? plan.id : null;
+        $('tlPlanEditTitle').textContent = isExisting ? '編輯行程預定' : '新增行程預定';
+        $('tlPE_Date').value = (plan && plan.date) ? plan.date : toDateStr(selectedDate);
+        $('tlPE_Title').value = (plan && plan.title) || '';
+        $('tlPE_Route').value = (plan && plan.routeInfo) || '';
+        $('tlPE_Transport').value = (plan && plan.transportSummary) || '';
+        $('tlPE_Notes').value = (plan && plan.notes) || '';
+        draftStops = (plan && Array.isArray(plan.stops))
+            ? JSON.parse(JSON.stringify(plan.stops))
+            : [];
+        if (!isExisting && draftStops.length === 0) {
+            applyStopTemplate('hike');
+        } else {
+            renderDraftStops();
+        }
+        $('tlPE_DeleteWrap').style.display = isExisting ? 'block' : 'none';
+        showView('tlPlanEditView');
+    }
+
+    // ===== 單日輕裝檢查清單 Modal =====
+    function renderChecklist() {
+        const items = loadChecklist();
+        const done = items.filter((i) => i.checked).length;
+        $('tlChkProgress').textContent = `已完成 ${done} / ${items.length} 項`;
+
+        const groups = new Map();
+        items.forEach((it) => {
+            if (!groups.has(it.group)) groups.set(it.group, []);
+            groups.get(it.group).push(it);
+        });
+
+        const body = $('tlChkBody');
+        body.innerHTML = '';
+        groups.forEach((list, groupName) => {
+            const h = document.createElement('div');
+            h.className = 'tl-chk-group';
+            h.textContent = groupName;
+            body.appendChild(h);
+
+            list.forEach((it) => {
+                const label = document.createElement('label');
+                label.className = `tl-chk-item${it.checked ? ' checked' : ''}`;
+                label.innerHTML = `<input type="checkbox" ${it.checked ? 'checked' : ''} /><span>${escapeHtml(it.text)}</span>`;
+                label.querySelector('input').addEventListener('change', (e) => {
+                    it.checked = e.target.checked;
+                    saveChecklist(items);
+                    renderChecklist();
+                });
+                body.appendChild(label);
+            });
+        });
+    }
+
+    function openChecklistModal() {
+        renderChecklist();
+        $('tlChecklistModal').classList.add('open');
+    }
+
+    // ===== 日曆與照片匯出（原功能保留＋加橘點）=====
     function renderCalendar() {
         const y = calDate.getFullYear(), m = calDate.getMonth();
         $('tlCalTitle').textContent = `${y}年${m + 1}月`;
 
         const photoDays = new Set(cachedRecords.map((r) => (r.timestamp || '').slice(0, 10)));
+        const planDays = new Set(cachedPlans.map((p) => p.date));
         const todayStr = toDateStr(new Date());
         const selStr = filterMode === 'day' ? toDateStr(selectedDate) : '';
         const firstWeekday = new Date(y, m, 1).getDay();
@@ -457,6 +1650,7 @@ export async function mount(container, { openModuleSwitcher }) {
             btn.textContent = d;
             if (iso === todayStr) btn.classList.add('is-today');
             if (photoDays.has(iso)) btn.classList.add('has-photo');
+            if (planDays.has(iso)) btn.classList.add('has-plan');
             if (iso === selStr) btn.classList.add('is-selected');
             btn.addEventListener('click', () => {
                 selectedDate = new Date(y, m, d);
@@ -539,16 +1733,31 @@ export async function mount(container, { openModuleSwitcher }) {
         locInput.placeholder = '例如：礁溪、台北101';
     }
 
-    function openForm(rec = null) {
+    function openForm(rec = null, preset = null) {
         const now = new Date();
+        const todayStr = toDateStr(now);
         editingId = rec ? rec.id : null;
         editingSavedToPhone = rec ? Boolean(rec.savedToPhone) : false;
-        $('tlTitle').value = rec ? rec.title : '';
-        $('tlLocation').value = rec ? rec.location : '';
-        $('tlDateTime').value = rec ? rec.timestamp.slice(0, 16) : toDateTimeLocal(now);
-        const defaultTrip = localStorage.getItem('yhc_last_trip') || `${now.getFullYear()}年${now.getMonth() + 1}月 旅記`;
+        editingPlanMeta = {
+            planId: rec ? (rec.planId || '') : (preset?.planId || ''),
+            stopId: rec ? (rec.stopId || '') : (preset?.stopId || '')
+        };
+
+        const activePlan = cachedPlans.find((p) => p.date === (filterMode === 'day' ? toDateStr(selectedDate) : todayStr));
+        const defaultTrip = preset?.trip
+            || activePlan?.title
+            || localStorage.getItem('yhc_last_trip')
+            || `${now.getFullYear()}年${now.getMonth() + 1}月 旅記`;
+
+        const defaultDT = preset?.dateStr && preset.dateStr !== todayStr
+            ? `${preset.dateStr}T${preset.timeStr || '09:00'}`
+            : toDateTimeLocal(now);
+
+        $('tlTitle').value = rec ? rec.title : (preset?.title || '');
+        $('tlLocation').value = rec ? rec.location : (preset?.location || '');
+        $('tlDateTime').value = rec ? rec.timestamp.slice(0, 16) : defaultDT;
         $('tlTrip').value = rec ? rec.trip : defaultTrip;
-        $('tlCategory').value = rec ? rec.category : '景點';
+        $('tlCategory').value = rec ? rec.category : (preset?.category || '景點');
         $('tlMemo').value = rec ? rec.memo : '';
         currentPhoto = rec ? (rec.photo || '') : '';
         $('tlPhotoPreview').src = currentPhoto;
@@ -556,17 +1765,16 @@ export async function mount(container, { openModuleSwitcher }) {
         $('tlSaveToPhone').style.display = currentPhoto ? 'block' : 'none';
         $('tlSaveToPhone').textContent = editingSavedToPhone ? '✓ 已存入手機（點此可再次存入）' : '📲 存入手機相簿';
         $('tlDeleteWrap').style.display = rec ? 'flex' : 'none';
-        $('tlListView').classList.remove('active');
-        $('tlFormView').classList.add('active');
+        showView('tlFormView');
 
-        if (!rec) autoFillLocation();
+        if (!rec && !preset?.location) autoFillLocation();
     }
 
     function closeForm() {
-        $('tlFormView').classList.remove('active');
-        $('tlListView').classList.add('active');
+        showView('tlListView');
     }
 
+    // ===== 事件綁定 =====
     $('tlMenu').addEventListener('click', openModuleSwitcher);
     $('tlNavMenu').addEventListener('click', openModuleSwitcher);
     $('tlNavAdd').addEventListener('click', () => openForm(null));
@@ -576,6 +1784,177 @@ export async function mount(container, { openModuleSwitcher }) {
         autoFillLocation();
     });
 
+    // 行程與裝備按鈕
+    $('tlOpenPlans').addEventListener('click', openPlanManager);
+    $('tlPlanBack').addEventListener('click', () => { showView('tlListView'); refresh(); });
+    $('tlPlanAddTop').addEventListener('click', () => openPlanEditor(null, 'tlPlanListView'));
+    $('tlPlanNewBtn').addEventListener('click', () => openPlanEditor(null, 'tlPlanListView'));
+    $('tlPlanEditCancel').addEventListener('click', () => showView(editingPlanReturnView));
+    $('tlTplHike').addEventListener('click', () => applyStopTemplate('hike'));
+    $('tlTplDayTrip').addEventListener('click', () => applyStopTemplate('daytrip'));
+
+    $('tlPE_AddStop').addEventListener('click', () => {
+        const last = draftStops[draftStops.length - 1];
+        draftStops.push({
+            id: `st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            time: last?.time || '10:00',
+            type: 'spot',
+            title: '',
+            transport: '',
+            trainNo: '',
+            note: '',
+            remindBefore: 0,
+            done: false
+        });
+        renderDraftStops();
+    });
+
+    $('tlPlanEditSave').addEventListener('click', async () => {
+        const date = $('tlPE_Date').value.trim();
+        const title = $('tlPE_Title').value.trim();
+        if (!date) return alert('請選擇預定日期');
+        if (!title) return alert('請輸入行程標題');
+
+        const planObj = {
+            id: editingPlanId || `plan_${date}_${Date.now()}`,
+            date,
+            title,
+            routeInfo: $('tlPE_Route').value.trim(),
+            transportSummary: $('tlPE_Transport').value.trim(),
+            notes: $('tlPE_Notes').value.trim(),
+            stops: draftStops.filter((s) => s.title.trim() || s.time.trim())
+        };
+
+        await saveRecord(PLAN_MODULE_ID, planObj);
+        const [y, m, d] = date.split('-').map(Number);
+        selectedDate = new Date(y, m - 1, d);
+        viewDate = new Date(y, m - 1, 1);
+        expandedPlanDates.add(date);
+        await refresh();
+        if (editingPlanReturnView === 'tlPlanListView') {
+            renderPlanManagerList();
+            showView('tlPlanListView');
+        } else {
+            filterMode = 'day';
+            showView('tlListView');
+            await refresh();
+        }
+    });
+
+    $('tlPE_Delete').addEventListener('click', async () => {
+        if (editingPlanId && confirm('確定要刪除這一天的行程預定嗎？（已拍攝的照片不會被刪除）')) {
+            await deleteRecord(editingPlanId);
+            await refresh();
+            if (editingPlanReturnView === 'tlPlanListView') {
+                renderPlanManagerList();
+                showView('tlPlanListView');
+            } else {
+                showView('tlListView');
+            }
+        }
+    });
+
+    $('tlPlanLoadSpring').addEventListener('click', async () => {
+        const preset = getSpring2027Preset();
+        const exists = cachedPlans.some((p) => p.id.startsWith('plan_2027-02-'));
+        const msg = exists
+            ? '偵測到已有 2027 春節行程，是否重新載入並更新這 7 天企劃？'
+            : '確定要一鍵匯入 2027/02/04～02/10《台鐵北部 7 日低山漫步企劃》嗎？';
+        if (!confirm(msg)) return;
+
+        for (const p of preset) {
+            await saveRecord(PLAN_MODULE_ID, p);
+        }
+        viewDate = new Date(2027, 1, 1);
+        selectedDate = new Date(2027, 1, 4);
+        filterMode = 'month';
+        await refresh();
+        renderPlanManagerList();
+        alert('🎉 已成功匯入 2027 春節 7 日低山行程！\n可點任一天「查看當日」或「✏️ 編輯」填入確切火車車次。');
+    });
+
+    $('tlPlanExportBtn').addEventListener('click', () => {
+        if (!cachedPlans.length) return alert('目前沒有可匯出的行程');
+        const blob = new Blob([JSON.stringify(cachedPlans, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `YHC_旅記行程備份_${toDateStr(new Date())}.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+    });
+
+    $('tlPlanImportBtn').addEventListener('click', () => $('tlPlanFileInput').click());
+    $('tlPlanFileInput').addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+            const text = await file.text();
+            const parsed = JSON.parse(text);
+            const arr = Array.isArray(parsed) ? parsed : [parsed];
+            let count = 0;
+            for (const p of arr) {
+                if (p && p.date && p.title) {
+                    await saveRecord(PLAN_MODULE_ID, {
+                        ...p,
+                        id: p.id || `plan_${p.date}_${Date.now()}_${count}`
+                    });
+                    count++;
+                }
+            }
+            await refresh();
+            renderPlanManagerList();
+            alert(`已成功匯入 ${count} 天行程！`);
+        } catch (err) {
+            alert('JSON 格式有誤，匯入失敗：' + (err?.message || err));
+        } finally {
+            e.target.value = '';
+        }
+    });
+
+    $('tlToggleNotify').addEventListener('click', async () => {
+        if (!('Notification' in window)) {
+            alert('此瀏覽器不支援網頁通知，建議直接使用行程卡片的「🔔 行事曆提醒」匯入系統行事曆！');
+            return;
+        }
+        const currentlyOn = localStorage.getItem(NOTIFY_PREF_KEY) === '1' && Notification.permission === 'granted';
+        if (currentlyOn) {
+            localStorage.setItem(NOTIFY_PREF_KEY, '0');
+            updateNotifyButtonUI();
+            return;
+        }
+        const perm = await Notification.requestPermission();
+        if (perm === 'granted') {
+            localStorage.setItem(NOTIFY_PREF_KEY, '1');
+            updateNotifyButtonUI();
+            new Notification('旅記提醒已開啟', { body: '旅途中開啟 App 時，站點時間到了會自動提醒您！' });
+        } else {
+            alert('通知權限未允許。可直接使用「🔔 行事曆提醒」匯入內建行事曆，離線也會準時響鈴。');
+        }
+    });
+
+    // 裝備清單 Modal
+    $('tlOpenChecklist').addEventListener('click', openChecklistModal);
+    $('tlCloseChecklist').addEventListener('click', () => $('tlChecklistModal').classList.remove('open'));
+    $('tlChecklistModal').addEventListener('click', (e) => {
+        if (e.target.id === 'tlChecklistModal') $('tlChecklistModal').classList.remove('open');
+    });
+    $('tlChkReset').addEventListener('click', () => {
+        if (!confirm('確定要將所有裝備勾選狀態重置，準備下一趟行程嗎？')) return;
+        const items = loadChecklist().map((i) => ({ ...i, checked: false }));
+        saveChecklist(items);
+        renderChecklist();
+    });
+    $('tlChkAddItem').addEventListener('click', () => {
+        const txt = prompt('輸入要新增的自訂裝備項目：');
+        if (!txt || !txt.trim()) return;
+        const items = loadChecklist();
+        items.push({ id: `c_${Date.now()}`, group: '6. 個人自訂項目', text: txt.trim(), checked: false });
+        saveChecklist(items);
+        renderChecklist();
+    });
+
+    // 原有日曆、匯出、批次整理、相機、儲存與導覽事件
     $('tlOpenCal').addEventListener('click', () => {
         calDate = new Date(viewDate.getFullYear(), viewDate.getMonth(), 1);
         renderCalendar();
@@ -690,7 +2069,9 @@ export async function mount(container, { openModuleSwitcher }) {
                 category: $('tlCategory').value,
                 memo: $('tlMemo').value.trim(),
                 photo: currentPhoto,
-                savedToPhone: editingSavedToPhone
+                savedToPhone: editingSavedToPhone,
+                planId: editingPlanMeta.planId,
+                stopId: editingPlanMeta.stopId
             });
             closeForm();
             await refresh();
@@ -757,6 +2138,15 @@ export async function mount(container, { openModuleSwitcher }) {
 
     window.addEventListener('online', updateStorageUI);
     window.addEventListener('offline', updateStorageUI);
+
+    // 每 30 秒更新一次當日下一站倒數與前景提醒
+    const timer = setInterval(() => {
+        if (!container.isConnected) {
+            clearInterval(timer);
+            return;
+        }
+        updateNextStopBannerAndNotify();
+    }, 30000);
 
     await refresh();
 }
