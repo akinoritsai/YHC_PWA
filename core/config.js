@@ -1,18 +1,18 @@
 export const MODULES = [
     {
         id: 'travel-log',
-        name: '旅遊拍照日誌',
-        desc: '按日期排序照片、物件框選與重點備忘',
-        icon: '📸',
+        name: '旅遊',
+        desc: '出旅足跡、行程時間軸、地點與隨手記事',
+        icon: '🗺️',
         enabled: true,
         entry: '../modules/travel-log/index.js'
     },
     {
-        id: 'vendor-upload',
-        name: '廠商拍照與重量回報',
-        desc: '（預留模組）未來呼叫同一個框選相機上傳 API',
-        icon: '📦',
-        enabled: false,
-        entry: '../modules/vendor-upload/index.js'
+        id: 'invoice-log',
+        name: '發票',
+        desc: '發票號碼辨識、拍照紀錄與日期歸檔',
+        icon: '🧾',
+        enabled: true,
+        entry: '../modules/invoice-log/index.js'
     }
 ];
