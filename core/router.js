@@ -4,15 +4,15 @@ import { mount as mountInvoiceLog } from '../modules/invoice-log/index.js';
 const MODULES = [
     {
         id: 'travel-log',
-        name: '旅記',
-        icon: '📷',
-        desc: '按日期排序照片、框選區域與重點備忘',
+        name: '旅遊',
+        icon: '🗺️',
+        desc: '出旅足跡、行程時間軸、地點與隨手記事',
         enabled: true,
         mount: mountTravelLog
     },
     {
         id: 'invoice-log',
-        name: '發票號碼辨識',
+        name: '發票',
         icon: '🧾',
         desc: '讀取電子發票／傳統發票號碼、拍照與本機存檔',
         enabled: true,
