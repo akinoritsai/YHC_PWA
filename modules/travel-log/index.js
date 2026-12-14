@@ -453,7 +453,7 @@ function injectPlanStyles() {
         gap: 0.5rem;
       }
       .tl-stop-editor-row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-      .tl-stop-editor-row .tl-field { flex: 1 1 9.5rem; }
+      .tl-stop-editor-row .tl-field { flex: 1 1 100%; }
       .tl-stop-editor-foot {
         display: flex;
         flex-wrap: wrap;
