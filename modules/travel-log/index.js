@@ -423,19 +423,26 @@ function injectPlanStyles() {
         flex-direction: column;
         gap: 0.625rem;
       }
-      .tl-field { display: flex; flex-direction: column; gap: 0.25rem; }
+.tl-field { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
       .tl-field label { font-size: 0.82rem; font-weight: 700; color: #334155; }
       .tl-field input, .tl-field select, .tl-field textarea {
         width: 100%;
+        min-width: 0;
+        max-width: 100%;
         box-sizing: border-box;
         padding: 0.55rem 0.65rem;
         border: 1px solid #cbd5e1;
         border-radius: 0.5rem;
         font-size: 0.95rem;
+        line-height: 1.4;
         background: #fff;
         color: #0f172a;
       }
-      .tl-field textarea { min-height: 4rem; resize: vertical; }
+      .tl-field input[type="time"], .tl-field input[type="date"] {
+        display: block;
+        min-height: 2.5rem;
+      }
+      .tl-field textarea { min-height: 5.5rem; line-height: 1.5; resize: vertical; }
       .tl-stop-editor {
         background: #f8fafc;
         border: 1px solid #cbd5e1;
@@ -445,17 +452,8 @@ function injectPlanStyles() {
         flex-direction: column;
         gap: 0.5rem;
       }
-      .tl-stop-editor-row { display: grid; grid-template-columns: 7.2rem 1fr; gap: 0.5rem; }
-      .tl-chip-row { display: flex; flex-wrap: wrap; gap: 0.3rem; }
-      .tl-chip {
-        border: 1px solid #cbd5e1;
-        background: #fff;
-        color: #334155;
-        border-radius: 999px;
-        padding: 0.2rem 0.55rem;
-        font-size: 0.75rem;
-        cursor: pointer;
-      }
+      .tl-stop-editor-row { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+      .tl-stop-editor-row .tl-field { flex: 1 1 9.5rem; }
       .tl-stop-editor-foot {
         display: flex;
         flex-wrap: wrap;
