@@ -56,12 +56,52 @@ function dataUrlToFile(dataUrl, filename) {
     return new File([arr], filename, { type: mime });
 }
 
+// 取得紀錄內的所有照片（相容舊版單張 photo 與新版多張 photos 陣列）
+function getRecordPhotos(rec) {
+    if (!rec) return [];
+    if (Array.isArray(rec.photos) && rec.photos.length) return rec.photos.filter(Boolean);
+    if (rec.photo) return [rec.photo];
+    return [];
+}
+
+// 從手機相簿選圖時自動壓縮尺寸，節省 IndexedDB 空間
+function compressImageFile(file, maxDim = 1600, quality = 0.82) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+            const img = new Image();
+            img.onload = () => {
+                let { width, height } = img;
+                if (width > maxDim || height > maxDim) {
+                    if (width >= height) {
+                        height = Math.round((height * maxDim) / width);
+                        width = maxDim;
+                    } else {
+                        width = Math.round((width * maxDim) / height);
+                        height = maxDim;
+                    }
+                }
+                const canvas = document.createElement('canvas');
+                canvas.width = width;
+                canvas.height = height;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(img, 0, 0, width, height);
+                resolve(canvas.toDataURL('image/jpeg', quality));
+            };
+            img.onerror = reject;
+            img.src = reader.result;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+    });
+}
+
 // 萃取造訪地點清單（排除純交通接駁站，聚焦實際出遊地點）
 function extractPlaces(plans, records) {
     const placeCounts = new Map();
     const addPlace = (raw) => {
         const clean = String(raw || '').replace(/^GPS:\s*/i, '').trim();
-        if (!clean || clean === '未命名紀錄' || clean === '旅記拍照') return;
+        if (!clean || clean === '未命名紀錄' || clean === '旅遊拍照' || clean === '旅記拍照' || clean === '旅遊記事') return;
         placeCounts.set(clean, (placeCounts.get(clean) || 0) + 1);
     };
 
@@ -252,7 +292,7 @@ function injectPlanStyles() {
     const style = document.createElement('style');
     style.id = 'tlPlanScopedStyles';
     style.textContent = `
-      /* 上半部三卡滑動輪播（比照 iXpenseIt Pro） */
+      /* 上半部三卡滑動輪播 */
       .tl-hero-wrap {
         padding: 0.625rem 0.75rem 0.25rem;
       }
@@ -348,7 +388,7 @@ function injectPlanStyles() {
       .tl-bar-fill.blue { background: linear-gradient(90deg, #3b82f6, #2563eb); }
       .tl-bar-fill.amber { background: linear-gradient(90deg, #f59e0b, #d97706); }
 
-      /* 第 3 張新增行程快捷卡（虛線方框 + 加號） */
+      /* 第 3 張新增行程快捷卡 */
       .tl-hero-add-card {
         align-items: center;
         justify-content: center;
@@ -405,7 +445,7 @@ function injectPlanStyles() {
         transform: scale(1.15);
       }
 
-      /* 藍色膠囊導覽列微調 */
+      /* 藍色膠囊導覽列 */
       .date-nav {
         padding: 0.45rem 0.625rem;
         gap: 0.35rem;
@@ -421,7 +461,7 @@ function injectPlanStyles() {
         box-shadow: 0 1px 3px rgba(0,0,0,0.12);
       }
 
-      /* 單日標題右側雙色膠囊（比照參考圖） */
+      /* 單日標題右側雙色膠囊 */
       .tl-day-pills {
         display: inline-flex;
         align-items: center;
@@ -593,7 +633,101 @@ function injectPlanStyles() {
         cursor: pointer;
       }
 
-      /* 行程管理頁 & 編輯頁（iOS 時間與日期欄位齊平） */
+      /* 多張照片網格與單張刪除按鈕 */
+      .tl-photo-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        margin-bottom: 0.5rem;
+      }
+      .tl-photo-grid {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 0.55rem;
+      }
+      .tl-photo-card {
+        position: relative;
+        border-radius: 0.65rem;
+        overflow: hidden;
+        border: 1px solid #cbd5e1;
+        background: #f8fafc;
+        aspect-ratio: 4 / 3;
+      }
+      .tl-photo-card img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+        cursor: zoom-in;
+      }
+      .tl-photo-del {
+        position: absolute;
+        top: 0.35rem;
+        right: 0.35rem;
+        width: 1.75rem;
+        height: 1.75rem;
+        border-radius: 999px;
+        border: 1.5px solid rgba(255, 255, 255, 0.9);
+        background: rgba(220, 38, 38, 0.92);
+        color: #fff;
+        font-size: 0.85rem;
+        font-weight: 800;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        box-shadow: 0 2px 5px rgba(0, 0, 0, 0.25);
+      }
+      .tl-photo-idx {
+        position: absolute;
+        left: 0.35rem;
+        bottom: 0.35rem;
+        background: rgba(15, 23, 42, 0.68);
+        color: #fff;
+        font-size: 0.72rem;
+        font-weight: 700;
+        padding: 0.1rem 0.42rem;
+        border-radius: 999px;
+      }
+      .tl-thumb-wrap {
+        position: relative;
+        flex-shrink: 0;
+      }
+      .tl-thumb-badge {
+        position: absolute;
+        right: 0.2rem;
+        bottom: 0.2rem;
+        background: rgba(15, 23, 42, 0.8);
+        color: #fff;
+        font-size: 0.68rem;
+        font-weight: 800;
+        padding: 0.08rem 0.35rem;
+        border-radius: 999px;
+        line-height: 1.2;
+      }
+
+      /* 全螢幕看圖燈箱 */
+      .tl-viewer-modal {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.88);
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        z-index: 1300;
+        padding: 1rem;
+      }
+      .tl-viewer-modal.open { display: flex; }
+      .tl-viewer-modal img {
+        max-width: 100%;
+        max-height: 82vh;
+        border-radius: 0.5rem;
+        object-fit: contain;
+      }
+
+      /* 行程管理頁 & 編輯頁 */
       .tl-plan-wrap { padding: 0.875rem; padding-bottom: 5rem; display: flex; flex-direction: column; gap: 0.75rem; }
       .tl-plan-toolbar { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
       .tl-plan-bigbtn {
@@ -911,20 +1045,28 @@ function detectLocationText() {
 }
 
 async function exportPhotosToDevice(items) {
-    const validItems = items.filter((r) => r && r.photo);
-    if (!validItems.length) {
+    const validPhotos = [];
+    items.forEach((r) => {
+        if (!r) return;
+        const ts = (r.timestamp || toDateTimeLocal(new Date())).replace(/[:T-]/g, '');
+        getRecordPhotos(r).forEach((dataUrl, pIdx) => {
+            validPhotos.push({
+                dataUrl,
+                filename: `YHC_${ts}_${validPhotos.length + 1}_${pIdx + 1}.jpg`
+            });
+        });
+    });
+
+    if (!validPhotos.length) {
         alert('沒有可匯出的照片');
         return false;
     }
 
-    const files = validItems.map((r, idx) => {
-        const ts = (r.timestamp || toDateTimeLocal(new Date())).replace(/[:T-]/g, '');
-        return dataUrlToFile(r.photo, `YHC_${ts}_${idx + 1}.jpg`);
-    });
+    const files = validPhotos.map((p) => dataUrlToFile(p.dataUrl, p.filename));
 
     if (navigator.canShare && navigator.canShare({ files })) {
         try {
-            await navigator.share({ files, title: `旅記照片 (${files.length} 張)` });
+            await navigator.share({ files, title: `旅遊照片 (${files.length} 張)` });
             return true;
         } catch (err) {
             if (err.name === 'AbortError') return false;
@@ -933,7 +1075,7 @@ async function exportPhotosToDevice(items) {
 
     for (let i = 0; i < files.length; i++) {
         const a = document.createElement('a');
-        a.href = validItems[i].photo;
+        a.href = validPhotos[i].dataUrl;
         a.download = files[i].name;
         a.click();
         if (files.length > 1) await new Promise((r) => setTimeout(r, 300));
@@ -948,7 +1090,7 @@ export async function mount(container, { openModuleSwitcher }) {
     <section id="tlListView" class="view active">
       <header class="topbar">
         <button class="icon-btn" id="tlMenu" title="切換功能模組">☰</button>
-        <div class="topbar-title">旅記</div>
+        <div class="topbar-title">旅遊</div>
         <div class="topbar-right">
           <button class="icon-btn" id="tlFontBtn" title="切換字體大小" style="font-size:0.875rem;font-weight:700;width:auto;padding:0 0.5rem;">Aa</button>
           <button class="icon-btn" id="tlSearchBtn" title="搜尋">🔍</button>
@@ -974,10 +1116,10 @@ export async function mount(container, { openModuleSwitcher }) {
         <input type="search" id="tlSearchInput" placeholder="搜尋出旅地點、行程或隨手記事..." />
       </div>
 
-      <!-- 上半部三張滑動卡片（比照 iXpenseIt Pro） -->
+      <!-- 上半部三張滑動卡片 -->
       <div class="tl-hero-wrap">
         <div id="tlHeroCarousel" class="tl-hero-carousel">
-          <!-- 第 1 張：出旅足跡（出旅天數、造訪地點、主要地點） -->
+          <!-- 第 1 張：出旅足跡 -->
           <div class="tl-hero-card">
             <div>
               <div class="tl-hero-head">
@@ -1050,7 +1192,7 @@ export async function mount(container, { openModuleSwitcher }) {
         </div>
       </div>
 
-      <!-- 藍色控制條（比照參考圖膠囊設計） -->
+      <!-- 藍色控制條 -->
       <div class="date-nav">
         <button id="tlPrev" title="往前一天或一個月">◀</button>
         <button id="tlDayBtn">單日</button>
@@ -1207,6 +1349,11 @@ export async function mount(container, { openModuleSwitcher }) {
       </div>
     </div>
 
+    <div id="tlPhotoViewerModal" class="tl-viewer-modal">
+      <img id="tlViewerImg" src="" alt="檢視照片" />
+      <button type="button" id="tlCloseViewer" style="margin-top:0.85rem;padding:0.45rem 1.25rem;border-radius:999px;border:1px solid #fff;background:rgba(255,255,255,0.18);color:#fff;font-size:0.95rem;font-weight:700;cursor:pointer;">關閉預覽</button>
+    </div>
+
     <section id="tlFormView" class="view">
       <header class="topbar">
         <button class="icon-btn" id="tlCancel">✕</button>
@@ -1251,8 +1398,13 @@ export async function mount(container, { openModuleSwitcher }) {
           <textarea id="tlMemo" placeholder="備忘錄：記錄當下重點或心得..."></textarea>
         </div>
         <div class="photo-section">
-          <div class="photo-section-label">照片預覽（點擊下方相機按鈕拍攝）</div>
-          <img id="tlPhotoPreview" class="photo-preview" alt="預覽" />
+          <div class="tl-photo-head">
+            <span class="photo-section-label" id="tlPhotoCount" style="margin:0;">尚未加入照片</span>
+            <button type="button" id="tlAddAlbumBtn" class="tl-plan-btn blue">🖼️ 相簿加入</button>
+          </div>
+          <input type="file" id="tlAlbumInput" accept="image/*" multiple style="display:none;" />
+          <div id="tlPhotoEmpty" style="font-size:0.84rem;color:#64748b;padding:0.4rem 0;">可點下方「📷」連續拍照，或點「🖼️ 相簿加入」一次選多張照片；每張照片右上角皆可單獨移除。</div>
+          <div id="tlPhotoGrid" class="tl-photo-grid"></div>
           <button type="button" id="tlSaveToPhone" style="display:none;margin-top:0.625rem;width:100%;padding:0.6875rem;border:1px solid #bfdbfe;background:#eff6ff;color:#1d4ed8;border-radius:0.625rem;font-size:0.9375rem;font-weight:700;cursor:pointer;">📲 存入手機相簿</button>
         </div>
         <div class="form-actions" id="tlDeleteWrap" style="display:none;">
@@ -1261,7 +1413,7 @@ export async function mount(container, { openModuleSwitcher }) {
       </div>
 
       <div class="cam-fab-bar">
-        <button type="button" class="cam-fab" id="tlOpenCam" title="開啟相機">📷</button>
+        <button type="button" class="cam-fab" id="tlOpenCam" title="拍照加入">📷</button>
       </div>
     </section>
   `;
@@ -1275,7 +1427,7 @@ export async function mount(container, { openModuleSwitcher }) {
     let editingId = null;
     let editingSavedToPhone = false;
     let editingPlanMeta = { planId: '', stopId: '' };
-    let currentPhoto = '';
+    let currentPhotos = [];
     let preferBox = true;
 
     let batchMode = false;
@@ -1428,11 +1580,12 @@ export async function mount(container, { openModuleSwitcher }) {
         const stopsHtml = stops.map((s) => {
             const meta = getStopMeta(s.type);
             const trText = [s.transport, s.trainNo].filter(Boolean).join(' · ');
-            const linkedPhotos = dayPhotos.filter((r) => r.stopId === s.id).length;
+            const linkedRecs = dayPhotos.filter((r) => r.stopId === s.id);
+            const linkedPhotoTotal = linkedRecs.reduce((acc, r) => acc + getRecordPhotos(r).length, 0);
             const remindTag = Number(s.remindBefore || 0) > 0
                 ? `<span class="tl-mini-tag remind">🔔 前${s.remindBefore}分</span>` : '';
-            const photoTag = linkedPhotos > 0
-                ? `<span class="tl-mini-tag photo">📸 已記 ${linkedPhotos} 筆</span>` : '';
+            const photoTag = linkedRecs.length > 0
+                ? `<span class="tl-mini-tag photo">📸 已記 ${linkedRecs.length} 筆${linkedPhotoTotal ? ` (${linkedPhotoTotal}張)` : ''}</span>` : '';
 
             return `
               <div class="tl-stop-item${s.done ? ' is-done' : ''}" data-stop-id="${escapeHtml(s.id)}">
@@ -1543,13 +1696,11 @@ export async function mount(container, { openModuleSwitcher }) {
             ? plans.filter((p) => p.date === selStr)
             : plans.filter((p) => (p.date || '').startsWith(monthPrefix));
 
-        // 計算出旅天數（涵蓋預定行程日期與實際隨手記事日期）
         const travelDaySet = new Set([
             ...scopePlans.map((p) => p.date),
             ...scopeRecs.map((r) => (r.timestamp || '').slice(0, 10))
         ].filter(Boolean));
 
-        // 計算造訪地點與主要地點
         const placeMap = extractPlaces(scopePlans, scopeRecs);
         const topPlaces = Array.from(placeMap.entries())
             .sort((a, b) => b[1] - a[1])
@@ -1560,7 +1711,7 @@ export async function mount(container, { openModuleSwitcher }) {
             ? formatDayHeader(selStr)
             : `${y}年${m + 1}月1日 - ${y}年${m + 1}月${new Date(y, m + 1, 0).getDate()}日`;
 
-        // 更新第 1 張卡片：出旅足跡
+        // 第 1 張卡片：出旅足跡
         $('tlHeroTitle1').textContent = filterMode === 'day' ? '當日出旅足跡' : '本月出旅足跡';
         $('tlMonthTag').textContent = filterMode === 'day' ? selStr : `${y}/${pad(m + 1)}`;
         $('tlRange').textContent = rangeLabel;
@@ -1568,7 +1719,7 @@ export async function mount(container, { openModuleSwitcher }) {
         $('tlStatPlaces').textContent = `${placeMap.size} 處`;
         $('tlStatTopPlaces').textContent = topPlaces.length ? topPlaces.join(' · ') : '尚未安排或記錄地點';
 
-        // 更新第 2 張卡片：出旅進度條
+        // 第 2 張卡片：出旅進度條
         $('tlProgressTag').textContent = filterMode === 'day' ? '當日' : `${m + 1}月`;
         $('tlProgressRange').textContent = rangeLabel;
         const totalStops = scopePlans.reduce((acc, p) => acc + (p.stops || []).length, 0);
@@ -1672,9 +1823,17 @@ export async function mount(container, { openModuleSwitcher }) {
                 row.className = 'record-item';
                 const checked = selectedIds.has(item.id) ? 'checked' : '';
                 const savedTag = item.savedToPhone ? `<span class="saved-badge">✓已存</span>` : '';
+                const photos = getRecordPhotos(item);
+                const thumbHtml = photos.length
+                    ? `<div class="tl-thumb-wrap">
+                         <img class="record-thumb" src="${photos[0]}" alt="縮圖" />
+                         ${photos.length > 1 ? `<span class="tl-thumb-badge">${photos.length}張</span>` : ''}
+                       </div>`
+                    : `<div class="record-thumb">📍</div>`;
+
                 row.innerHTML = `
           ${batchMode ? `<input type="checkbox" class="batch-check" ${checked} />` : ''}
-          ${item.photo ? `<img class="record-thumb" src="${item.photo}" alt="縮圖" />` : `<div class="record-thumb">📍</div>`}
+          ${thumbHtml}
           <div class="record-body">
             <div class="record-title">${escapeHtml(item.title || item.location || '未命名記事')}${savedTag}</div>
             <div class="record-meta">${escapeHtml(item.location || '')}${item.memo ? ' · ' + escapeHtml(item.memo) : ''}</div>
@@ -2021,7 +2180,7 @@ export async function mount(container, { openModuleSwitcher }) {
         const endStr = $('tlExpEnd').value;
         const onlyUnsaved = $('tlExpOnlyUnsaved').checked;
 
-        let pool = cachedRecords.filter((r) => Boolean(r.photo));
+        let pool = cachedRecords.filter((r) => getRecordPhotos(r).length > 0);
         if (exportScope === 'month') {
             pool = pool.filter((r) => {
                 const d = new Date(r.timestamp);
@@ -2034,45 +2193,62 @@ export async function mount(container, { openModuleSwitcher }) {
             });
         }
 
-        const totalInScope = pool.length;
-        const targets = onlyUnsaved ? pool.filter((r) => !r.savedToPhone) : pool;
+        const totalPhotos = pool.reduce((sum, r) => sum + getRecordPhotos(r).length, 0);
+        const targetRecs = onlyUnsaved ? pool.filter((r) => !r.savedToPhone) : pool;
+        const targetPhotos = targetRecs.reduce((sum, r) => sum + getRecordPhotos(r).length, 0);
 
         $('tlExpSummary').textContent = onlyUnsaved
-            ? `此範圍共 ${totalInScope} 張，尚有 ${targets.length} 張未存入手機`
-            : `此範圍共可匯出 ${targets.length} 張照片`;
+            ? `此範圍共 ${totalPhotos} 張，尚有 ${targetPhotos} 張未存入手機`
+            : `此範圍共可匯出 ${targetPhotos} 張照片`;
 
         const listEl = $('tlExpBatchList');
         listEl.innerHTML = '';
 
-        if (targets.length === 0) {
+        if (targetPhotos === 0) {
             listEl.innerHTML = `<div style="text-align:center;color:#6b7280;padding:1rem 0;">目前沒有需要匯出的照片</div>`;
             return;
         }
 
-        const totalBatches = Math.ceil(targets.length / BATCH_SIZE);
-        for (let i = 0; i < totalBatches; i++) {
-            const start = i * BATCH_SIZE;
-            const chunk = targets.slice(start, start + BATCH_SIZE);
+        // 依照片張數分批（每批最多 15 張）
+        const batches = [];
+        let curBatch = { items: [], photoCount: 0 };
+        targetRecs.forEach((rec) => {
+            const pCount = getRecordPhotos(rec).length;
+            if (curBatch.photoCount > 0 && curBatch.photoCount + pCount > BATCH_SIZE) {
+                batches.push(curBatch);
+                curBatch = { items: [], photoCount: 0 };
+            }
+            curBatch.items.push(rec);
+            curBatch.photoCount += pCount;
+        });
+        if (curBatch.items.length) batches.push(curBatch);
+
+        let accPhotos = 0;
+        batches.forEach((b, i) => {
+            const startNum = accPhotos + 1;
+            const endNum = accPhotos + b.photoCount;
+            accPhotos = endNum;
+
             const btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'export-batch-btn';
-            btn.textContent = totalBatches === 1
-                ? `📲 立即匯出這 ${chunk.length} 張照片`
-                : `📲 匯出第 ${i + 1} 批（第 ${start + 1}～${start + chunk.length} 張）`;
+            btn.textContent = batches.length === 1
+                ? `📲 立即匯出這 ${b.photoCount} 張照片`
+                : `📲 匯出第 ${i + 1} 批（第 ${startNum}～${endNum} 張）`;
 
             btn.addEventListener('click', async () => {
-                const ok = await exportPhotosToDevice(chunk);
+                const ok = await exportPhotosToDevice(b.items);
                 if (ok) {
-                    await markRecordsSavedToPhone(chunk.map((r) => r.id));
+                    await markRecordsSavedToPhone(b.items.map((r) => r.id));
                     btn.classList.add('done');
-                    btn.textContent = totalBatches === 1
-                        ? `✓ 已完成匯出 (${chunk.length} 張)`
-                        : `✓ 第 ${i + 1} 批已完成 (${chunk.length} 張)`;
+                    btn.textContent = batches.length === 1
+                        ? `✓ 已完成匯出 (${b.photoCount} 張)`
+                        : `✓ 第 ${i + 1} 批已完成 (${b.photoCount} 張)`;
                     await refresh();
                 }
             });
             listEl.appendChild(btn);
-        }
+        });
     }
 
     async function autoFillLocation() {
@@ -2083,6 +2259,44 @@ export async function mount(container, { openModuleSwitcher }) {
             locInput.value = detected;
         }
         locInput.placeholder = '例如：礁溪、台北101';
+    }
+
+    // 渲染編輯表單內的多張照片預覽與單張刪除按鈕
+    function renderFormPhotos() {
+        const grid = $('tlPhotoGrid');
+        const emptyHint = $('tlPhotoEmpty');
+        const countEl = $('tlPhotoCount');
+        const saveBtn = $('tlSaveToPhone');
+
+        countEl.textContent = currentPhotos.length ? `已加入 ${currentPhotos.length} 張照片` : '尚未加入照片';
+        emptyHint.style.display = currentPhotos.length ? 'none' : 'block';
+        saveBtn.style.display = currentPhotos.length ? 'block' : 'none';
+        saveBtn.textContent = editingSavedToPhone
+            ? `✓ 已存入手機（點此可再次存入全部 ${currentPhotos.length} 張）`
+            : `📲 存入手機相簿（共 ${currentPhotos.length} 張）`;
+
+        grid.innerHTML = '';
+        currentPhotos.forEach((src, idx) => {
+            const card = document.createElement('div');
+            card.className = 'tl-photo-card';
+            card.innerHTML = `
+              <img src="${src}" alt="照片 ${idx + 1}" />
+              <span class="tl-photo-idx">#${idx + 1}</span>
+              <button type="button" class="tl-photo-del" title="移除這張照片">✕</button>
+            `;
+            card.querySelector('img').addEventListener('click', () => {
+                $('tlViewerImg').src = src;
+                $('tlPhotoViewerModal').classList.add('open');
+            });
+            card.querySelector('.tl-photo-del').addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (confirm(`確定要移除第 ${idx + 1} 張照片嗎？（地點與文字紀錄會保留）`)) {
+                    currentPhotos.splice(idx, 1);
+                    renderFormPhotos();
+                }
+            });
+            grid.appendChild(card);
+        });
     }
 
     function openForm(rec = null, preset = null) {
@@ -2099,7 +2313,7 @@ export async function mount(container, { openModuleSwitcher }) {
         const defaultTrip = preset?.trip
             || activePlan?.title
             || localStorage.getItem('yhc_last_trip')
-            || `${now.getFullYear()}年${now.getMonth() + 1}月 旅記`;
+            || `${now.getFullYear()}年${now.getMonth() + 1}月 旅遊`;
 
         const defaultDT = preset?.dateStr && preset.dateStr !== todayStr
             ? `${preset.dateStr}T${preset.timeStr || '09:00'}`
@@ -2111,11 +2325,8 @@ export async function mount(container, { openModuleSwitcher }) {
         $('tlTrip').value = rec ? rec.trip : defaultTrip;
         $('tlCategory').value = rec ? rec.category : (preset?.category || '景點');
         $('tlMemo').value = rec ? rec.memo : '';
-        currentPhoto = rec ? (rec.photo || '') : '';
-        $('tlPhotoPreview').src = currentPhoto;
-        $('tlPhotoPreview').style.display = currentPhoto ? 'block' : 'none';
-        $('tlSaveToPhone').style.display = currentPhoto ? 'block' : 'none';
-        $('tlSaveToPhone').textContent = editingSavedToPhone ? '✓ 已存入手機（點此可再次存入）' : '📲 存入手機相簿';
+        currentPhotos = rec ? [...getRecordPhotos(rec)] : [];
+        renderFormPhotos();
         $('tlDeleteWrap').style.display = rec ? 'flex' : 'none';
         showView('tlFormView');
 
@@ -2134,6 +2345,12 @@ export async function mount(container, { openModuleSwitcher }) {
     $('tlDetectLoc').addEventListener('click', () => {
         $('tlLocation').value = '';
         autoFillLocation();
+    });
+
+    // 燈箱關閉
+    $('tlCloseViewer').addEventListener('click', () => $('tlPhotoViewerModal').classList.remove('open'));
+    $('tlPhotoViewerModal').addEventListener('click', (e) => {
+        if (e.target.id === 'tlPhotoViewerModal') $('tlPhotoViewerModal').classList.remove('open');
     });
 
     // 上半部三卡與藍色導覽列快捷入口
@@ -2236,7 +2453,7 @@ export async function mount(container, { openModuleSwitcher }) {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `YHC_旅記行程備份_${toDateStr(new Date())}.json`;
+        a.download = `YHC_旅遊行程備份_${toDateStr(new Date())}.json`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 4000);
     });
@@ -2284,7 +2501,7 @@ export async function mount(container, { openModuleSwitcher }) {
         if (perm === 'granted') {
             localStorage.setItem(NOTIFY_PREF_KEY, '1');
             updateNotifyButtonUI();
-            new Notification('旅記提醒已開啟', { body: '旅途中開啟 App 時，站點時間到了會自動提醒您！' });
+            new Notification('旅遊提醒已開啟', { body: '旅途中開啟 App 時，站點時間到了會自動提醒您！' });
         } else {
             alert('通知權限未允許。可直接使用「🔔 行事曆提醒」匯入內建行事曆，離線也會準時響鈴。');
         }
@@ -2385,27 +2602,43 @@ export async function mount(container, { openModuleSwitcher }) {
         $('tlModeBox').classList.add('active');
         $('tlModeNormal').classList.remove('active');
     });
+
+    // 相機拍照（累加至同筆記事）
     $('tlOpenCam').addEventListener('click', async () => {
         const result = await openCamera({ boxEnabled: preferBox });
         if (result) {
-            currentPhoto = result.dataUrl;
+            currentPhotos.push(result.dataUrl);
             editingSavedToPhone = false;
-            $('tlPhotoPreview').src = currentPhoto;
-            $('tlPhotoPreview').style.display = 'block';
-            $('tlSaveToPhone').style.display = 'block';
-            $('tlSaveToPhone').textContent = '📲 存入手機相簿';
-            $('tlDateTime').value = toDateTimeLocal(result.date);
+            renderFormPhotos();
+            if (!editingId) $('tlDateTime').value = toDateTimeLocal(result.date);
         }
     });
+
+    // 手機相簿多選加入
+    $('tlAddAlbumBtn').addEventListener('click', () => $('tlAlbumInput').click());
+    $('tlAlbumInput').addEventListener('change', async (e) => {
+        const files = Array.from(e.target.files || []);
+        if (!files.length) return;
+        for (const f of files) {
+            try {
+                const compressed = await compressImageFile(f);
+                currentPhotos.push(compressed);
+            } catch { /* skip broken image */ }
+        }
+        editingSavedToPhone = false;
+        renderFormPhotos();
+        e.target.value = '';
+    });
+
     $('tlSaveToPhone').addEventListener('click', async () => {
-        if (!currentPhoto) return;
+        if (!currentPhotos.length) return;
         const ok = await exportPhotosToDevice([{
-            photo: currentPhoto,
+            photos: currentPhotos,
             timestamp: $('tlDateTime').value || toDateTimeLocal(new Date())
         }]);
         if (ok) {
             editingSavedToPhone = true;
-            $('tlSaveToPhone').textContent = '✓ 已存入手機（點此可再次存入）';
+            renderFormPhotos();
             if (editingId) {
                 await markRecordsSavedToPhone([editingId]);
                 await refresh();
@@ -2421,13 +2654,14 @@ export async function mount(container, { openModuleSwitcher }) {
         try {
             await saveRecord(MODULE_ID, {
                 id: editingId || `rec_${Date.now()}`,
-                title: title || location || '旅記記事',
+                title: title || location || '旅遊記事',
                 location,
                 timestamp: $('tlDateTime').value || toDateTimeLocal(new Date()),
                 trip,
                 category: $('tlCategory').value,
                 memo: $('tlMemo').value.trim(),
-                photo: currentPhoto,
+                photo: currentPhotos[0] || '',
+                photos: [...currentPhotos],
                 savedToPhone: editingSavedToPhone,
                 planId: editingPlanMeta.planId,
                 stopId: editingPlanMeta.stopId
