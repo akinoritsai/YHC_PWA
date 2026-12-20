@@ -1,13 +1,19 @@
-const CACHE_NAME = 'yhc-pwa-v13';
+const CACHE_NAME = 'yhc-pwa-v3';
 const APP_SHELL = [
     './',
     './index.html',
     './manifest.json',
     './core/config.js',
+    './core/i18n.js',
+    './core/settings.js',
+    './core/auth.js',
     './core/storage.js',
     './core/camera.js',
     './core/router.js',
-    './modules/travel-log/index.js'
+    './modules/travel-log/index.js',
+    './modules/invoice-log/index.js',
+    './modules/settings/index.js',
+    './data/tra-fares.json'
 ];
 
 // 安裝時預先將所有核心檔案快取進手機
@@ -31,13 +37,16 @@ self.addEventListener('activate', (e) => {
 // 連線時優先抓最新版並更新快取；離線時直接讀本機快取
 self.addEventListener('fetch', (e) => {
     if (e.request.method !== 'GET') return;
+    if (!e.request.url.startsWith('http')) return;
     e.respondWith(
         fetch(e.request)
             .then((res) => {
-                const copy = res.clone();
-                caches.open(CACHE_NAME).then((cache) => cache.put(e.request, copy));
+                if (res && (res.ok || res.type === 'opaque')) {
+                    const copy = res.clone();
+                    caches.open(CACHE_NAME).then((cache) => cache.put(e.request, copy));
+                }
                 return res;
             })
-            .catch(() => caches.match(e.request))
+            .catch(async () => (await caches.match(e.request)) || Response.error())
     );
 });

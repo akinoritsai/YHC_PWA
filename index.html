@@ -25,14 +25,6 @@
             font-size: 16px;
         }
 
-            html:has(body.font-lg) {
-                font-size: 18px;
-            }
-
-            html:has(body.font-xl) {
-                font-size: 20px;
-            }
-
         * {
             box-sizing: border-box;
             -webkit-tap-highlight-color: transparent;
@@ -769,7 +761,7 @@
             justify-content: space-between;
             gap: 0.5rem;
             position: sticky;
-            top: 3.625rem;
+            top: 3.875rem;
             z-index: 19;
         }
 
@@ -1409,6 +1401,14 @@
             transition: background 0.3s ease;
         }
     </style>
+    <meta name="apple-mobile-web-app-title" content="YHC_PWA" />
+    <script>
+            try {
+                const s = JSON.parse(localStorage.getItem('yhc_pwa_settings_v1') || '{}');
+                const f = Math.min(24, Math.max(14, Number(s.fontSize) || 16));
+                document.documentElement.style.fontSize = f + 'px';
+            } catch (e) {}
+    </script>
 </head>
 <body>
     <div class="app-shell">
@@ -1419,7 +1419,7 @@
     <div id="moduleDrawer" class="drawer-mask">
         <div class="drawer-sheet">
             <div class="drawer-title">
-                <span>切換 YHC_PWA 功能模組</span>
+                <span id="drawerTitle">切換 YHC_PWA 功能模組</span>
                 <button id="btnCloseDrawer" style="border:none;background:none;font-size:1.25rem;cursor:pointer;">✕</button>
             </div>
             <div id="moduleList"></div>
