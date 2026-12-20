@@ -1,4 +1,5 @@
 import { openCamera } from '../../core/camera.js';
+import { getModuleName } from '../../core/settings.js';
 import {
     getRecordsByModule,
     saveRecord,
@@ -124,7 +125,7 @@ function openLiveQrScanner() {
         }
 
         const mask = document.createElement('div');
-        mask.style.cssText = 'position:fixed;inset:0;background:#000;z-index:120;display:flex;flex-direction:column;max-width:430px;margin:0 auto;';
+        mask.style.cssText = 'position:fixed;inset:0;background:#000;z-index:120;display:flex;flex-direction:column;max-width:min(100%, 720px);margin:0 auto;';
         mask.innerHTML = `
       <div style="padding:0.75rem 1rem;background:rgba(0,0,0,0.85);color:#fff;display:flex;justify-content:space-between;align-items:center;">
         <span style="font-weight:700;font-size:1rem;">單獨框住「左側 QR」或條碼</span>
@@ -183,9 +184,17 @@ function openLiveQrScanner() {
                 },
                 () => { }
             );
+            if (closed) {
+                try {
+                    if (qr.isScanning) await qr.stop();
+                    qr.clear();
+                } catch { /* ignore */ }
+            }
         } catch {
-            alert('無法開啟鏡頭掃碼，請確認瀏覽器已允許相機權限。');
-            closeScanner(null);
+            if (!closed) {
+                alert('無法開啟鏡頭掃碼，請確認瀏覽器已允許相機權限。');
+                closeScanner(null);
+            }
         }
     });
 }
@@ -195,7 +204,7 @@ export async function mount(container, { openModuleSwitcher }) {
     <section id="invListView" class="view active inv-theme">
       <header class="inv-topbar">
         <button class="inv-circle-btn" id="invMenu" title="切換功能模組">☰</button>
-        <div class="inv-topbar-title">發票紀錄</div>
+        <div class="inv-topbar-title" id="invTopbarTitle">${escapeHtml(getModuleName('invoice-log', '發票'))}</div>
         <div class="inv-pill-group">
           <button type="button" id="invTopScan" title="掃描發票">📷</button>
           <button type="button" id="invSearchBtn" title="搜尋發票">🔍</button>
@@ -315,6 +324,11 @@ export async function mount(container, { openModuleSwitcher }) {
     let highlightId = null;
     let highlightType = '';
 
+    function clearHighlight() {
+        highlightId = null;
+        highlightType = '';
+    }
+
     async function findDuplicateInvoice(invoiceNo, excludeId = null) {
         const target = normalizeInvoiceNo(invoiceNo);
         if (!target) return null;
@@ -378,7 +392,9 @@ export async function mount(container, { openModuleSwitcher }) {
 
         const listEl = $('invList');
         if (list.length === 0) {
-            listEl.innerHTML = `<div class="empty-state">${period.title} 目前沒有發票紀錄<br>點擊下方「＋新增」或「📷 掃碼」開始登錄</div>`;
+            listEl.innerHTML = searchQuery.trim()
+                ? `<div class="empty-state">找不到符合條件的發票紀錄</div>`
+                : `<div class="empty-state">${period.title} 目前沒有發票紀錄<br>點擊下方「＋新增」或「📷 掃碼」開始登錄</div>`;
             return;
         }
 
@@ -568,18 +584,20 @@ export async function mount(container, { openModuleSwitcher }) {
     $('invDelete').addEventListener('click', async () => {
         if (editingId && confirm('確定要刪除此筆發票紀錄？')) {
             await deleteRecord(editingId);
-            if (highlightId === editingId) highlightId = null;
+            if (highlightId === editingId) clearHighlight();
             closeForm();
             await refresh();
         }
     });
 
     $('invPrevPeriod').addEventListener('click', () => {
+        clearHighlight();
         viewPeriodIdx--;
         if (viewPeriodIdx < 0) { viewPeriodIdx = 5; viewYear--; }
         refresh();
     });
     $('invNextPeriod').addEventListener('click', () => {
+        clearHighlight();
         viewPeriodIdx++;
         if (viewPeriodIdx > 5) { viewPeriodIdx = 0; viewYear++; }
         refresh();
@@ -587,6 +605,7 @@ export async function mount(container, { openModuleSwitcher }) {
 
     container.querySelectorAll('.inv-tabs button').forEach((btn) => {
         btn.addEventListener('click', () => {
+            clearHighlight();
             setFilterTab(btn.dataset.filter);
             refresh();
         });
@@ -595,6 +614,7 @@ export async function mount(container, { openModuleSwitcher }) {
     $('invMenu').addEventListener('click', openModuleSwitcher);
     $('invNavMenu').addEventListener('click', openModuleSwitcher);
     $('invNavList').addEventListener('click', () => {
+        clearHighlight();
         const today = new Date();
         viewYear = today.getFullYear();
         viewPeriodIdx = Math.floor(today.getMonth() / 2);
@@ -613,9 +633,20 @@ export async function mount(container, { openModuleSwitcher }) {
     $('invSearchBtn').addEventListener('click', toggleSearch);
     $('invNavSearch').addEventListener('click', toggleSearch);
     $('invSearchInput').addEventListener('input', (e) => {
+        clearHighlight();
         searchQuery = e.target.value;
         refresh();
     });
 
+    const onSettingsChanged = () => {
+        const titleEl = $('invTopbarTitle');
+        if (titleEl) titleEl.textContent = getModuleName('invoice-log', '發票');
+    };
+    window.addEventListener('app:settings-changed', onSettingsChanged);
+
     await refresh();
+
+    return () => {
+        window.removeEventListener('app:settings-changed', onSettingsChanged);
+    };
 }
