@@ -47,6 +47,34 @@ function escapeHtml(s) {
 function getStopMeta(type) {
     return STOP_TYPES.find((t) => t.value === type) || STOP_TYPES[2];
 }
+function isTransportStop(type) {
+    return type === 'transport' || type === 'return';
+}
+function parseFareValue(val) {
+    if (val === '' || val === null || val === undefined) return '';
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 0 ? Math.round(n) : '';
+}
+function calcStopsFare(stops = []) {
+    let transport = 0;
+    let other = 0;
+    let hasAny = false;
+    stops.forEach((s) => {
+        const v = parseFareValue(s.fare);
+        if (v !== '') {
+            hasAny = true;
+            if (isTransportStop(s.type)) transport += v;
+            else other += v;
+        }
+    });
+    return { transport, other, total: transport + other, hasAny };
+}
+function calcPlanFare(plan) {
+    return calcStopsFare(plan?.stops || []);
+}
+function formatMoney(n) {
+    return `NT$ ${Number(n || 0).toLocaleString()}`;
+}
 function dataUrlToFile(dataUrl, filename) {
     const [meta, base64] = dataUrl.split(',');
     const mime = (meta.match(/:(.*?);/) || [])[1] || 'image/jpeg';
@@ -107,7 +135,7 @@ function extractPlaces(plans, records) {
 
     plans.forEach((p) => {
         (p.stops || []).forEach((s) => {
-            if (s.type !== 'transport' && s.type !== 'return') {
+            if (!isTransportStop(s.type)) {
                 addPlace(s.title);
             }
         });
@@ -131,13 +159,13 @@ function getSpring2027Preset() {
             transportSummary: '汐止站→汐科站(北站)區間車(約3分)或步行，TPASS 適用',
             notes: '離家最近的春節暖身路線，不需長途搭車就能同時收集溪畔櫻花、茶園風光與遠眺 101 的開闊視野。',
             stops: [
-                { id: 's1_1', time: '07:45', type: 'transport', title: '汐止站 → 汐科站', transport: '台鐵區間車', trainNo: '往台北/樹林 07:45~08:15 (約10~15分一班，車程3分；或直接步行)', note: '持 TPASS 進出站', remindBefore: 15, done: false },
-                { id: 's1_2', time: '08:00', type: 'trailhead', title: '康誥坑溪賞櫻步道', transport: '步行', trainNo: '', note: '汐科站北站出發，沿溪畔欣賞 2 月初綻放的河津櫻與山櫻花', remindBefore: 0, done: false },
-                { id: 's1_3', time: '08:40', type: 'spot', title: '白雲登山步道', transport: '步行', trainNo: '', note: '石階緩坡上行，沿途綠意盎然、林蔭舒適', remindBefore: 0, done: false },
-                { id: 's1_4', time: '09:40', type: 'summit', title: '南港茶葉製造示範場', transport: '', trainNo: '', note: '二樓木造觀景台遠眺台北 101 與汐止群山，享用飯糰與熱茶', remindBefore: 0, done: false },
-                { id: 's1_5', time: '10:30', type: 'spot', title: '原路輕鬆下山', transport: '步行', trainNo: '', note: '感受山林微風緩步折返', remindBefore: 0, done: false },
-                { id: 's1_6', time: '11:30', type: 'food', title: '汐止老街 / 遠雄廣場', transport: '', trainNo: '', note: '吃古早味米粉湯，或至遠雄廣場吃午餐後返家', remindBefore: 0, done: false },
-                { id: 's1_7', time: '12:30', type: 'return', title: '汐科站 → 汐止站返家', transport: '台鐵區間車', trainNo: '回程班次密集，隨到隨搭', note: '', remindBefore: 0, done: false }
+                { id: 's1_1', time: '07:45', type: 'transport', title: '汐止站 → 汐科站', transport: '台鐵區間車', trainNo: '往台北/樹林 07:45~08:15 (約10~15分一班，車程3分；或直接步行)', fare: '', note: '持 TPASS 進出站', remindBefore: 15, done: false },
+                { id: 's1_2', time: '08:00', type: 'trailhead', title: '康誥坑溪賞櫻步道', transport: '步行', trainNo: '', fare: '', note: '汐科站北站出發，沿溪畔欣賞 2 月初綻放的河津櫻與山櫻花', remindBefore: 0, done: false },
+                { id: 's1_3', time: '08:40', type: 'spot', title: '白雲登山步道', transport: '步行', trainNo: '', fare: '', note: '石階緩坡上行，沿途綠意盎然、林蔭舒適', remindBefore: 0, done: false },
+                { id: 's1_4', time: '09:40', type: 'summit', title: '南港茶葉製造示範場', transport: '', trainNo: '', fare: '', note: '二樓木造觀景台遠眺台北 101 與汐止群山，享用飯糰與熱茶', remindBefore: 0, done: false },
+                { id: 's1_5', time: '10:30', type: 'spot', title: '原路輕鬆下山', transport: '步行', trainNo: '', fare: '', note: '感受山林微風緩步折返', remindBefore: 0, done: false },
+                { id: 's1_6', time: '11:30', type: 'food', title: '汐止老街 / 遠雄廣場', transport: '', trainNo: '', fare: '', note: '吃古早味米粉湯，或至遠雄廣場吃午餐後返家', remindBefore: 0, done: false },
+                { id: 's1_7', time: '12:30', type: 'return', title: '汐科站 → 汐止站返家', transport: '台鐵區間車', trainNo: '回程班次密集，隨到隨搭', fare: '', note: '', remindBefore: 0, done: false }
             ]
         },
         {
@@ -148,13 +176,13 @@ function getSpring2027Preset() {
             transportSummary: '汐止→山佳(45分) / 鶯歌→汐止(50分)，TPASS 適用',
             notes: '經典 Sarasa 流「A進B出」路線！林間岔路較多，出發前請先存好離線軌跡（若想輕鬆下坡也可反向鶯歌上、山佳下）。',
             stops: [
-                { id: 's2_1', time: '07:30', type: 'transport', title: '汐止站 → 山佳站', transport: '台鐵區間車', trainNo: '往中壢/新竹 07:30~08:00 (約15~20分一班，車程45分)', note: '前晚用台鐵e訂通確認確切車次', remindBefore: 20, done: false },
-                { id: 's2_2', time: '08:25', type: 'spot', title: '山佳百年日式木造老車站', transport: '步行', trainNo: '', note: '車站旁先欣賞保存完整的百年木造老車站建築', remindBefore: 0, done: false },
-                { id: 's2_3', time: '08:40', type: 'trailhead', title: '山佳街登山入口', transport: '步行', trainNo: '', note: '轉接產業道路與森林步道緩步上行，全程幾乎走在樹蔭稜線下', remindBefore: 0, done: false },
-                { id: 's2_4', time: '10:00', type: 'summit', title: '百年大榕樹觀景台・石灰坑山', transport: '', trainNo: '', note: '海拔 375m，木棧平台俯瞰大漢溪與三峽平原，吃飯糰與熱茶休息', remindBefore: 0, done: false },
-                { id: 's2_5', time: '10:40', type: 'spot', title: '稜線往鶯歌石方向下山', transport: '步行', trainNo: '', note: '體驗不走回頭路的縱走快感', remindBefore: 0, done: false },
-                { id: 's2_6', time: '11:45', type: 'food', title: '鶯歌陶瓷老街', transport: '', trainNo: '', note: '吃阿婆壽司、採買年節點心', remindBefore: 0, done: false },
-                { id: 's2_7', time: '12:40', type: 'return', title: '鶯歌站 → 汐止站', transport: '台鐵區間車', trainNo: '北上區間車 約12:40 (15~20分一班，車程50分)', note: '返家準備除夕圍爐', remindBefore: 15, done: false }
+                { id: 's2_1', time: '07:30', type: 'transport', title: '汐止站 → 山佳站', transport: '台鐵區間車', trainNo: '往中壢/新竹 07:30~08:00 (約15~20分一班，車程45分)', fare: '', note: '前晚用台鐵e訂通確認確切車次', remindBefore: 20, done: false },
+                { id: 's2_2', time: '08:25', type: 'spot', title: '山佳百年日式木造老車站', transport: '步行', trainNo: '', fare: '', note: '車站旁先欣賞保存完整的百年木造老車站建築', remindBefore: 0, done: false },
+                { id: 's2_3', time: '08:40', type: 'trailhead', title: '山佳街登山入口', transport: '步行', trainNo: '', fare: '', note: '轉接產業道路與森林步道緩步上行，全程幾乎走在樹蔭稜線下', remindBefore: 0, done: false },
+                { id: 's2_4', time: '10:00', type: 'summit', title: '百年大榕樹觀景台・石灰坑山', transport: '', trainNo: '', fare: '', note: '海拔 375m，木棧平台俯瞰大漢溪與三峽平原，吃飯糰與熱茶休息', remindBefore: 0, done: false },
+                { id: 's2_5', time: '10:40', type: 'spot', title: '稜線往鶯歌石方向下山', transport: '步行', trainNo: '', fare: '', note: '體驗不走回頭路的縱走快感', remindBefore: 0, done: false },
+                { id: 's2_6', time: '11:45', type: 'food', title: '鶯歌陶瓷老街', transport: '', trainNo: '', fare: '', note: '吃阿婆壽司、採買年節點心', remindBefore: 0, done: false },
+                { id: 's2_7', time: '12:40', type: 'return', title: '鶯歌站 → 汐止站', transport: '台鐵區間車', trainNo: '北上區間車 約12:40 (15~20分一班，車程50分)', fare: '', note: '返家準備除夕圍爐', remindBefore: 15, done: false }
             ]
         },
         {
@@ -165,13 +193,13 @@ function getSpring2027Preset() {
             transportSummary: '汐止站↔鶯歌站區間車(車程約50分)，TPASS 適用',
             notes: '大年初一走春首選！結合祈福、巨岩觀景、稜線健行與古隧道探索，坡度親民且步道指標清楚。',
             stops: [
-                { id: 's3_1', time: '08:00', type: 'transport', title: '汐止站 → 鶯歌站', transport: '台鐵區間車', trainNo: '往中壢/新竹 08:00~08:30 (約15~20分一班，車程50分)', note: '', remindBefore: 20, done: false },
-                { id: 's3_2', time: '09:00', type: 'trailhead', title: '宏德宮（孫臏廟）登山口', transport: '步行', trainNo: '', note: '鶯歌站北出口步行約 10 分鐘抵達起登', remindBefore: 0, done: false },
-                { id: 's3_3', time: '09:25', type: 'spot', title: '鶯歌石觀景台', transport: '步行', trainNo: '', note: '近距離仰望傳說巨岩，俯瞰大漢溪鐵橋與火車奔馳', remindBefore: 0, done: false },
-                { id: 's3_4', time: '10:00', type: 'summit', title: '龜公山・碧龍宮祈福', transport: '', trainNo: '', note: '沿牛灶坑山(243m)稜線漫步，初一參拜祈福並於廟前平台吃飯糰', remindBefore: 0, done: false },
-                { id: 's3_5', time: '11:00', type: 'spot', title: '孫龍步道・紅磚二坑隧道', transport: '步行', trainNo: '', note: '平緩寬敞步道，穿越古早紅磚隧道輕鬆下山', remindBefore: 0, done: false },
-                { id: 's3_6', time: '11:40', type: 'food', title: '鶯歌老街', transport: '', trainNo: '', note: '品嚐排骨飯或傳統豆花', remindBefore: 0, done: false },
-                { id: 's3_7', time: '12:45', type: 'return', title: '鶯歌站 → 汐止站', transport: '台鐵區間車', trainNo: '北上區間車 約12:45 (約15~20分一班)', note: '', remindBefore: 15, done: false }
+                { id: 's3_1', time: '08:00', type: 'transport', title: '汐止站 → 鶯歌站', transport: '台鐵區間車', trainNo: '往中壢/新竹 08:00~08:30 (約15~20分一班，車程50分)', fare: '', note: '', remindBefore: 20, done: false },
+                { id: 's3_2', time: '09:00', type: 'trailhead', title: '宏德宮（孫臏廟）登山口', transport: '步行', trainNo: '', fare: '', note: '鶯歌站北出口步行約 10 分鐘抵達起登', remindBefore: 0, done: false },
+                { id: 's3_3', time: '09:25', type: 'spot', title: '鶯歌石觀景台', transport: '步行', trainNo: '', fare: '', note: '近距離仰望傳說巨岩，俯瞰大漢溪鐵橋與火車奔馳', remindBefore: 0, done: false },
+                { id: 's3_4', time: '10:00', type: 'summit', title: '龜公山・碧龍宮祈福', transport: '', trainNo: '', fare: '', note: '沿牛灶坑山(243m)稜線漫步，初一參拜祈福並於廟前平台吃飯糰', remindBefore: 0, done: false },
+                { id: 's3_5', time: '11:00', type: 'spot', title: '孫龍步道・紅磚二坑隧道', transport: '步行', trainNo: '', fare: '', note: '平緩寬敞步道，穿越古早紅磚隧道輕鬆下山', remindBefore: 0, done: false },
+                { id: 's3_6', time: '11:40', type: 'food', title: '鶯歌老街', transport: '', trainNo: '', fare: '', note: '品嚐排骨飯或傳統豆花', remindBefore: 0, done: false },
+                { id: 's3_7', time: '12:45', type: 'return', title: '鶯歌站 → 汐止站', transport: '台鐵區間車', trainNo: '北上區間車 約12:45 (約15~20分一班)', fare: '', note: '', remindBefore: 15, done: false }
             ]
         },
         {
@@ -182,13 +210,13 @@ function getSpring2027Preset() {
             transportSummary: '汐止站↔四腳亭站(須搭停小站區間車，車程22分，班距30~40分)',
             notes: '春節人潮最少、氣氛最靜謐的私房歷史低山！部分區間快不停四腳亭，下山前 15 分鐘務必先看準回程班次。',
             stops: [
-                { id: 's4_1', time: '07:50', type: 'transport', title: '汐止站 → 四腳亭站', transport: '台鐵區間車', trainNo: '往瑞芳/蘇澳/花蓮 07:50~08:25 (停靠小站，約30~40分一班，車程22分)', note: '注意勿搭過站不停的區間快', remindBefore: 20, done: false },
-                { id: 's4_2', time: '08:40', type: 'trailhead', title: '粗坑口煤窯遺址步道', transport: '步行', trainNo: '', note: '跨過基隆河畔經三榮/粗坑口煤窯遺址起登', remindBefore: 0, done: false },
-                { id: 's4_3', time: '09:30', type: 'spot', title: '四腳亭砲台遺址', transport: '步行', trainNo: '', note: '約 200m，探索長滿青苔的百年石砌拱門、彈藥庫與高砲台', remindBefore: 0, done: false },
-                { id: 's4_4', time: '10:00', type: 'summit', title: '碇內尖稜線高點展望處', transport: '', trainNo: '', note: '最高 381m，俯瞰基隆河大轉彎與瑞芳群山，享用飯糰與熱茶', remindBefore: 0, done: false },
-                { id: 's4_5', time: '11:00', type: 'spot', title: '清幽林間步道下山', transport: '步行', trainNo: '', note: '平緩下山返回車站周邊', remindBefore: 0, done: false },
-                { id: 's4_6', time: '11:40', type: 'food', title: '車站旁橋頭排骨麵', transport: '', trainNo: '', note: '若初二公休可改於車站周邊小吃或享用自備行動糧', remindBefore: 0, done: false },
-                { id: 's4_7', time: '12:25', type: 'return', title: '四腳亭站 → 汐止站', transport: '台鐵區間車', trainNo: '北上區間車 約12:25 (小站班距長，務必留意)', note: '', remindBefore: 15, done: false }
+                { id: 's4_1', time: '07:50', type: 'transport', title: '汐止站 → 四腳亭站', transport: '台鐵區間車', trainNo: '往瑞芳/蘇澳/花蓮 07:50~08:25 (停靠小站，約30~40分一班，車程22分)', fare: '', note: '注意勿搭過站不停的區間快', remindBefore: 20, done: false },
+                { id: 's4_2', time: '08:40', type: 'trailhead', title: '粗坑口煤窯遺址步道', transport: '步行', trainNo: '', fare: '', note: '跨過基隆河畔經三榮/粗坑口煤窯遺址起登', remindBefore: 0, done: false },
+                { id: 's4_3', time: '09:30', type: 'spot', title: '四腳亭砲台遺址', transport: '步行', trainNo: '', fare: '', note: '約 200m，探索長滿青苔的百年石砌拱門、彈藥庫與高砲台', remindBefore: 0, done: false },
+                { id: 's4_4', time: '10:00', type: 'summit', title: '碇內尖稜線高點展望處', transport: '', trainNo: '', fare: '', note: '最高 381m，俯瞰基隆河大轉彎與瑞芳群山，享用飯糰與熱茶', remindBefore: 0, done: false },
+                { id: 's4_5', time: '11:00', type: 'spot', title: '清幽林間步道下山', transport: '步行', trainNo: '', fare: '', note: '平緩下山返回車站周邊', remindBefore: 0, done: false },
+                { id: 's4_6', time: '11:40', type: 'food', title: '車站旁橋頭排骨麵', transport: '', trainNo: '', fare: '', note: '若初二公休可改於車站周邊小吃或享用自備行動糧', remindBefore: 0, done: false },
+                { id: 's4_7', time: '12:25', type: 'return', title: '四腳亭站 → 汐止站', transport: '台鐵區間車', trainNo: '北上區間車 約12:25 (小站班距長，務必留意)', fare: '', note: '', remindBefore: 15, done: false }
             ]
         },
         {
@@ -199,13 +227,13 @@ function getSpring2027Preset() {
             transportSummary: '汐止→松山區間車(10分)；回程松山搭台鐵或後山埤轉南港',
             notes: '搭火車只要 10 分鐘、海拔僅 140m，卻坐擁台北市區數一數二震撼的 101 正面全景展望平台，CP 值極高。',
             stops: [
-                { id: 's5_1', time: '08:00', type: 'transport', title: '汐止站 → 松山站', transport: '台鐵區間車', trainNo: '往台北/樹林 08:00~08:30 (約10~15分一班，車程僅10分)', note: '', remindBefore: 15, done: false },
-                { id: 's5_2', time: '08:25', type: 'trailhead', title: '松山慈惠堂旁登山口', transport: '步行', trainNo: '', note: '松山站出站步行約 15 分鐘抵達', remindBefore: 0, done: false },
-                { id: 's5_3', time: '08:50', type: 'spot', title: '虎山溪石階步道', transport: '步行', trainNo: '', note: '伴隨潺潺溪水聲、石拱橋與濃密蕨類樹蔭緩步上行', remindBefore: 0, done: false },
-                { id: 's5_4', time: '09:45', type: 'summit', title: '虎山峰觀景台', transport: '', trainNo: '', note: '海拔 140m，360 度近距離正面眺望台北 101，木棧平台吃飯糰與咖啡', remindBefore: 0, done: false },
-                { id: 's5_5', time: '10:30', type: 'spot', title: '復興園・四獸山步道下山', transport: '步行', trainNo: '', note: '往福德街方向輕鬆下山', remindBefore: 0, done: false },
-                { id: 's5_6', time: '11:20', type: 'food', title: '永吉路商圈 / 松山車站美食街', transport: '', trainNo: '', note: '享用午餐', remindBefore: 0, done: false },
-                { id: 's5_7', time: '12:30', type: 'return', title: '松山站（或後山埤轉南港）→ 汐止站', transport: '台鐵區間車', trainNo: '北上區間車 約12:30 (班次密集)', note: '', remindBefore: 15, done: false }
+                { id: 's5_1', time: '08:00', type: 'transport', title: '汐止站 → 松山站', transport: '台鐵區間車', trainNo: '往台北/樹林 08:00~08:30 (約10~15分一班，車程僅10分)', fare: '', note: '', remindBefore: 15, done: false },
+                { id: 's5_2', time: '08:25', type: 'trailhead', title: '松山慈惠堂旁登山口', transport: '步行', trainNo: '', fare: '', note: '松山站出站步行約 15 分鐘抵達', remindBefore: 0, done: false },
+                { id: 's5_3', time: '08:50', type: 'spot', title: '虎山溪石階步道', transport: '步行', trainNo: '', fare: '', note: '伴隨潺潺溪水聲、石拱橋與濃密蕨類樹蔭緩步上行', remindBefore: 0, done: false },
+                { id: 's5_4', time: '09:45', type: 'summit', title: '虎山峰觀景台', transport: '', trainNo: '', fare: '', note: '海拔 140m，360 度近距離正面眺望台北 101，木棧平台吃飯糰與咖啡', remindBefore: 0, done: false },
+                { id: 's5_5', time: '10:30', type: 'spot', title: '復興園・四獸山步道下山', transport: '步行', trainNo: '', fare: '', note: '往福德街方向輕鬆下山', remindBefore: 0, done: false },
+                { id: 's5_6', time: '11:20', type: 'food', title: '永吉路商圈 / 松山車站美食街', transport: '', trainNo: '', fare: '', note: '享用午餐', remindBefore: 0, done: false },
+                { id: 's5_7', time: '12:30', type: 'return', title: '松山站（或後山埤轉南港）→ 汐止站', transport: '台鐵區間車', trainNo: '北上區間車 約12:30 (班次密集)', fare: '', note: '', remindBefore: 15, done: false }
             ]
         },
         {
@@ -216,13 +244,13 @@ function getSpring2027Preset() {
             transportSummary: '汐止→三貂嶺(38分，須停小站) / 猴硐→汐止，TPASS 適用',
             notes: '7 天中自然景觀最富戲劇張力！若前日下大雨瀑布岩壁易濕滑，改走鋪裝步道或於合谷/枇杷洞瀑布折返；拉繩段建議戴薄手套。',
             stops: [
-                { id: 's6_1', time: '07:35', type: 'transport', title: '汐止站 → 三貂嶺站', transport: '台鐵區間車', trainNo: '往蘇澳/花蓮 07:35~08:10 (停三貂嶺，約40~60分一班，車程38分)', note: '班距較長，務必準時搭車', remindBefore: 20, done: false },
-                { id: 's6_2', time: '08:30', type: 'trailhead', title: '三貂嶺站・碩仁國小舊址起登', transport: '步行', trainNo: '', note: '全台唯一無公路抵達的秘境小站，沿鐵道旁小徑起登', remindBefore: 0, done: false },
-                { id: 's6_3', time: '09:15', type: 'spot', title: '三貂嶺瀑布群（合谷/摩天/枇杷洞）', transport: '步行', trainNo: '', note: '岩壁拉繩段放慢腳步防滑（想縮短步程可於枇杷洞折返三貂嶺）', remindBefore: 0, done: false },
-                { id: 's6_4', time: '10:30', type: 'summit', title: '越嶺鞍部・柴寮古道', transport: '', trainNo: '', note: '海拔約 420m，清幽平緩古道，林間空地享用飯糰補充體力', remindBefore: 0, done: false },
-                { id: 's6_5', time: '11:50', type: 'spot', title: '猴硐煤礦博物園區・運煤橋・貓村', transport: '步行', trainNo: '', note: '循古道下抵猴硐，跨過歷史鐵橋並逛逛貓村', remindBefore: 0, done: false },
-                { id: 's6_6', time: '12:15', type: 'food', title: '猴硐車站前礦工麵店', transport: '', trainNo: '', note: '古早味礦工麵店吃午餐', remindBefore: 0, done: false },
-                { id: 's6_7', time: '13:05', type: 'return', title: '猴硐站 → 汐止站', transport: '台鐵區間車', trainNo: '北上區間車 約13:05', note: '下山前 15 分鐘先看準回程班次', remindBefore: 15, done: false }
+                { id: 's6_1', time: '07:35', type: 'transport', title: '汐止站 → 三貂嶺站', transport: '台鐵區間車', trainNo: '往蘇澳/花蓮 07:35~08:10 (停三貂嶺，約40~60分一班，車程38分)', fare: '', note: '班距較長，務必準時搭車', remindBefore: 20, done: false },
+                { id: 's6_2', time: '08:30', type: 'trailhead', title: '三貂嶺站・碩仁國小舊址起登', transport: '步行', trainNo: '', fare: '', note: '全台唯一無公路抵達的秘境小站，沿鐵道旁小徑起登', remindBefore: 0, done: false },
+                { id: 's6_3', time: '09:15', type: 'spot', title: '三貂嶺瀑布群（合谷/摩天/枇杷洞）', transport: '步行', trainNo: '', fare: '', note: '岩壁拉繩段放慢腳步防滑（想縮短步程可於枇杷洞折返三貂嶺）', remindBefore: 0, done: false },
+                { id: 's6_4', time: '10:30', type: 'summit', title: '越嶺鞍部・柴寮古道', transport: '', trainNo: '', fare: '', note: '海拔約 420m，清幽平緩古道，林間空地享用飯糰補充體力', remindBefore: 0, done: false },
+                { id: 's6_5', time: '11:50', type: 'spot', title: '猴硐煤礦博物園區・運煤橋・貓村', transport: '步行', trainNo: '', fare: '', note: '循古道下抵猴硐，跨過歷史鐵橋並逛逛貓村', remindBefore: 0, done: false },
+                { id: 's6_6', time: '12:15', type: 'food', title: '猴硐車站前礦工麵店', transport: '', trainNo: '', fare: '', note: '古早味礦工麵店吃午餐', remindBefore: 0, done: false },
+                { id: 's6_7', time: '13:05', type: 'return', title: '猴硐站 → 汐止站', transport: '台鐵區間車', trainNo: '北上區間車 約13:05', fare: '', note: '下山前 15 分鐘先看準回程班次', remindBefore: 15, done: false }
             ]
         },
         {
@@ -233,13 +261,13 @@ function getSpring2027Preset() {
             transportSummary: '汐止→牡丹(45分，須停小站) / 搭1站至雙溪逛老街再返汐止',
             notes: '最貼近 Sarasa 風格的收心壓軸！前半段溪谷聚落似埼玉小川町，後半段草原稜線同時看山看海；高點風大務必帶防風外套。',
             stops: [
-                { id: 's7_1', time: '07:35', type: 'transport', title: '汐止站 → 牡丹站', transport: '台鐵區間車', trainNo: '往蘇澳/花蓮 07:35~08:10 (停牡丹，約40~60分一班，車程45分)', note: '小站班距長，前晚確認確切時刻', remindBefore: 20, done: false },
-                { id: 's7_2', time: '08:35', type: 'trailhead', title: '牡丹溪谷鄉間小路', transport: '步行', trainNo: '', note: '出站沿溪谷漫步暖身，感受田園里山散步氛圍', remindBefore: 0, done: false },
-                { id: 's7_3', time: '09:30', type: 'spot', title: '貂山古道・無緣之墓', transport: '步行', trainNo: '', note: '石階緩坡上行，途經日治金山礦務所遺址與無緣之墓石碑', remindBefore: 0, done: false },
-                { id: 's7_4', time: '10:20', type: 'summit', title: '古道最高點涼亭・草坡稜線', transport: '', trainNo: '', note: '海拔 480m，遠眺基隆山、太平洋與層疊山巒，開工前最後一次山頂野餐', remindBefore: 0, done: false },
-                { id: 's7_5', time: '11:30', type: 'spot', title: '原路下山返回牡丹站', transport: '步行', trainNo: '', note: '悠閒下山準備搭一站去雙溪', remindBefore: 0, done: false },
-                { id: 's7_6', time: '12:15', type: 'food', title: '雙溪老街・海山餅店', transport: '台鐵區間車', trainNo: '牡丹→雙溪(1站)', note: '買寒天布丁蛋糕並品嚐在地小吃', remindBefore: 0, done: false },
-                { id: 's7_7', time: '13:30', type: 'return', title: '雙溪站 → 汐止站', transport: '台鐵區間車', trainNo: '北上區間車 約13:30返家收心', note: '', remindBefore: 15, done: false }
+                { id: 's7_1', time: '07:35', type: 'transport', title: '汐止站 → 牡丹站', transport: '台鐵區間車', trainNo: '往蘇澳/花蓮 07:35~08:10 (停牡丹，約40~60分一班，車程45分)', fare: '', note: '小站班距長，前晚確認確切時刻', remindBefore: 20, done: false },
+                { id: 's7_2', time: '08:35', type: 'trailhead', title: '牡丹溪谷鄉間小路', transport: '步行', trainNo: '', fare: '', note: '出站沿溪谷漫步暖身，感受田園里山散步氛圍', remindBefore: 0, done: false },
+                { id: 's7_3', time: '09:30', type: 'spot', title: '貂山古道・無緣之墓', transport: '步行', trainNo: '', fare: '', note: '石階緩坡上行，途經日治金山礦務所遺址與無緣之墓石碑', remindBefore: 0, done: false },
+                { id: 's7_4', time: '10:20', type: 'summit', title: '古道最高點涼亭・草坡稜線', transport: '', trainNo: '', fare: '', note: '海拔 480m，遠眺基隆山、太平洋與層疊山巒，開工前最後一次山頂野餐', remindBefore: 0, done: false },
+                { id: 's7_5', time: '11:30', type: 'spot', title: '原路下山返回牡丹站', transport: '步行', trainNo: '', fare: '', note: '悠閒下山準備搭一站去雙溪', remindBefore: 0, done: false },
+                { id: 's7_6', time: '12:15', type: 'food', title: '雙溪老街・海山餅店', transport: '台鐵區間車', trainNo: '牡丹→雙溪(1站)', fare: '', note: '買寒天布丁蛋糕並品嚐在地小吃', remindBefore: 0, done: false },
+                { id: 's7_7', time: '13:30', type: 'return', title: '雙溪站 → 汐止站', transport: '台鐵區間車', trainNo: '北上區間車 約13:30返家收心', fare: '', note: '', remindBefore: 15, done: false }
             ]
         }
     ];
@@ -318,7 +346,7 @@ function injectPlanStyles() {
         display: flex;
         flex-direction: column;
         justify-content: space-between;
-        min-height: 11.2rem;
+        min-height: 12.2rem;
       }
       .tl-hero-head {
         display: flex;
@@ -343,14 +371,14 @@ function injectPlanStyles() {
       .tl-hero-sub {
         font-size: 0.82rem;
         color: #64748b;
-        margin: 0.2rem 0 0.55rem;
+        margin: 0.2rem 0 0.5rem;
       }
       .tl-hero-row {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 0.75rem;
-        padding: 0.24rem 0;
+        padding: 0.22rem 0;
         font-size: 0.94rem;
         color: #1e293b;
       }
@@ -361,6 +389,7 @@ function injectPlanStyles() {
       }
       .tl-hero-row strong.accent-blue { color: #2563eb; }
       .tl-hero-row strong.accent-green { color: #15803d; }
+      .tl-hero-row strong.accent-amber { color: #b45309; }
 
       /* 第 2 張進度條卡片 */
       .tl-bar-row {
@@ -461,27 +490,42 @@ function injectPlanStyles() {
         box-shadow: 0 1px 3px rgba(0,0,0,0.12);
       }
 
-      /* 單日標題右側雙色膠囊 */
+      /* 單日標題右側色膠囊 */
+      .day-header {
+        flex-wrap: wrap;
+        gap: 0.35rem;
+      }
       .tl-day-pills {
         display: inline-flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
         align-items: center;
-        gap: 0.35rem;
+        gap: 0.3rem;
       }
       .tl-day-pill-green {
         background: #dcfce7;
         color: #15803d;
-        padding: 0.15rem 0.55rem;
+        padding: 0.15rem 0.5rem;
         border-radius: 999px;
-        font-size: 0.78rem;
+        font-size: 0.76rem;
         font-weight: 800;
       }
       .tl-day-pill-blue {
         background: #dbeafe;
         color: #1d4ed8;
-        padding: 0.15rem 0.55rem;
+        padding: 0.15rem 0.5rem;
         border-radius: 999px;
-        font-size: 0.78rem;
+        font-size: 0.76rem;
         font-weight: 800;
+      }
+      .tl-day-pill-amber {
+        background: #fef3c7;
+        color: #b45309;
+        padding: 0.15rem 0.5rem;
+        border-radius: 999px;
+        font-size: 0.76rem;
+        font-weight: 800;
+        font-variant-numeric: tabular-nums;
       }
 
       .storage-meter { flex-wrap: wrap; gap: 0.375rem; margin-top: 0.45rem; padding-top: 0.45rem; border-top: 1px solid #f1f5f9; }
@@ -548,7 +592,7 @@ function injectPlanStyles() {
         display: flex;
         flex-wrap: wrap;
         gap: 0.375rem;
-        margin-bottom: 0.625rem;
+        margin-bottom: 0.55rem;
       }
       .tl-plan-btn {
         border: 1px solid #cbd5e1;
@@ -563,6 +607,20 @@ function injectPlanStyles() {
       .tl-plan-btn.primary { background: #15803d; border-color: #15803d; color: #fff; }
       .tl-plan-btn.blue { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
       .tl-plan-btn.amber { background: #fffbeb; border-color: #fde68a; color: #b45309; }
+      .tl-fare-bar {
+        background: #fff7ed;
+        border: 1px solid #fed7aa;
+        color: #9a3412;
+        border-radius: 0.5rem;
+        padding: 0.48rem 0.625rem;
+        font-size: 0.82rem;
+        font-weight: 700;
+        line-height: 1.45;
+        font-variant-numeric: tabular-nums;
+      }
+      .tl-plan-fare-summary {
+        margin-bottom: 0.55rem;
+      }
       .tl-plan-note {
         background: #fffbeb;
         border: 1px solid #fde68a;
@@ -621,6 +679,7 @@ function injectPlanStyles() {
       .tl-mini-tag { font-size: 0.72rem; padding: 0.1rem 0.4rem; border-radius: 999px; font-weight: 700; }
       .tl-mini-tag.remind { background: #fef3c7; color: #92400e; }
       .tl-mini-tag.photo { background: #dbeafe; color: #1d4ed8; }
+      .tl-mini-tag.fare { background: #ffedd5; color: #c2410c; font-variant-numeric: tabular-nums; }
       .tl-stop-cam {
         flex-shrink: 0;
         border: 1px solid #bfdbfe;
@@ -909,17 +968,24 @@ function injectPlanStyles() {
 }
 
 function buildShareText(plan) {
+    const fareSum = calcPlanFare(plan);
     const lines = [
         `📅 【${formatDayHeader(plan.date)} 行程報備】`,
         `⛰️ ${plan.title || '未命名行程'}`
     ];
     if (plan.routeInfo) lines.push(`📏 路線：${plan.routeInfo}`);
     if (plan.transportSummary) lines.push(`🚆 交通：${plan.transportSummary}`);
+    if (fareSum.hasAny) {
+        lines.push(`💰 預估費用：車資 ${formatMoney(fareSum.transport)}｜其他 ${formatMoney(fareSum.other)}｜合計 ${formatMoney(fareSum.total)}`);
+    }
     lines.push('');
     (plan.stops || []).forEach((s) => {
         const meta = getStopMeta(s.type);
+        const fVal = parseFareValue(s.fare);
+        const fareText = fVal !== '' ? ` · ${isTransportStop(s.type) ? '車資' : '費用'} ${formatMoney(fVal)}` : '';
         const tr = [s.transport, s.trainNo].filter(Boolean).join(' · ');
-        lines.push(`${s.time || '--:--'} ${meta.icon} ${s.title}${tr ? `（${tr}）` : ''}`);
+        const detail = [tr, fareText.replace(/^ · /, '')].filter(Boolean).join(' · ');
+        lines.push(`${s.time || '--:--'} ${meta.icon} ${s.title}${detail ? `（${detail}）` : ''}`);
         if (s.note) lines.push(`   ↳ ${s.note}`);
     });
     if (plan.notes) {
@@ -979,9 +1045,11 @@ function exportPlanToICS(plan) {
         const endHH = pad(Math.floor(endMin / 60));
         const endMM = pad(endMin % 60);
         const meta = getStopMeta(s.type);
+        const fVal = parseFareValue(s.fare);
         const descParts = [
             plan.title ? `行程：${plan.title}` : '',
             s.transport || s.trainNo ? `交通：${[s.transport, s.trainNo].filter(Boolean).join(' ')}` : '',
+            fVal !== '' ? `${isTransportStop(s.type) ? '車資' : '費用'}：${formatMoney(fVal)}` : '',
             s.note ? `備註：${s.note}` : ''
         ].filter(Boolean);
 
@@ -1129,6 +1197,7 @@ export async function mount(container, { openModuleSwitcher }) {
               <div class="tl-hero-sub" id="tlRange"></div>
               <div class="tl-hero-row"><span>出旅天數</span><strong class="accent-green" id="tlStatDays">0 天</strong></div>
               <div class="tl-hero-row"><span>造訪地點</span><strong class="accent-blue" id="tlStatPlaces">0 處</strong></div>
+              <div class="tl-hero-row"><span>車資費用</span><strong class="accent-amber" id="tlStatFare">尚未填寫</strong></div>
               <div class="tl-hero-row" style="align-items:flex-start;">
                 <span style="flex-shrink:0;">主要地點</span>
                 <strong id="tlStatTopPlaces" style="line-height:1.35;">尚無紀錄</strong>
@@ -1181,7 +1250,7 @@ export async function mount(container, { openModuleSwitcher }) {
               <div class="tl-dashed-plus-badge">＋</div>
             </div>
             <div style="font-size:1.08rem;font-weight:800;color:#0f172a;">新增行程預定</div>
-            <div style="font-size:0.84rem;color:#64748b;">規劃出旅地點、交通工具與班次</div>
+            <div style="font-size:0.84rem;color:#64748b;">規劃出旅地點、交通班次與車資費用</div>
           </div>
         </div>
 
@@ -1278,8 +1347,10 @@ export async function mount(container, { openModuleSwitcher }) {
         </div>
 
         <div style="display:flex;align-items:center;justify-content:space-between;padding:0 0.25rem;">
-          <strong style="font-size:0.95rem;color:#0f172a;">📍 細緻時間軸節點（搭車→登山口→山頂→下山）</strong>
+          <strong style="font-size:0.95rem;color:#0f172a;">📍 細緻時間軸節點（含各站車資／費用）</strong>
         </div>
+
+        <div id="tlPE_FareSummary" class="tl-fare-bar">💰 當日車資／費用：尚未填寫（於下方各站輸入金額即自動加總）</div>
 
         <div id="tlPE_StopsList" style="display:flex;flex-direction:column;gap:0.65rem;"></div>
 
@@ -1511,6 +1582,17 @@ export async function mount(container, { openModuleSwitcher }) {
         $('tlAll').classList.toggle('active', filterMode === 'month');
     }
 
+    function updateDraftFareSummary() {
+        const box = $('tlPE_FareSummary');
+        if (!box) return;
+        const f = calcStopsFare(draftStops);
+        if (!f.hasAny) {
+            box.textContent = '💰 當日車資／費用：尚未填寫（於下方各站輸入金額即自動加總）';
+        } else {
+            box.textContent = `💰 即時小計｜車資 ${formatMoney(f.transport)} · 其他費用 ${formatMoney(f.other)} · 合計 ${formatMoney(f.total)}`;
+        }
+    }
+
     function updateNextStopBannerAndNotify() {
         const banner = $('tlNextStopBanner');
         const now = new Date();
@@ -1573,6 +1655,11 @@ export async function mount(container, { openModuleSwitcher }) {
         const isExpanded = defaultExpanded || expandedPlanDates.has(plan.date);
         const stops = plan.stops || [];
         const doneCount = stops.filter((s) => s.done).length;
+        const fareSum = calcPlanFare(plan);
+
+        const fareSummaryHtml = fareSum.hasAny
+            ? `<div class="tl-fare-bar tl-plan-fare-summary">💰 車資 ${formatMoney(fareSum.transport)} ｜ 其他費用 ${formatMoney(fareSum.other)} ｜ 合計 ${formatMoney(fareSum.total)}</div>`
+            : `<div class="tl-fare-bar tl-plan-fare-summary">💰 車資／費用：尚未填寫（點「✏️ 編輯」可輸入各站金額）</div>`;
 
         const card = document.createElement('div');
         card.className = `tl-plan-card${isExpanded ? '' : ' collapsed'}`;
@@ -1582,6 +1669,9 @@ export async function mount(container, { openModuleSwitcher }) {
             const trText = [s.transport, s.trainNo].filter(Boolean).join(' · ');
             const linkedRecs = dayPhotos.filter((r) => r.stopId === s.id);
             const linkedPhotoTotal = linkedRecs.reduce((acc, r) => acc + getRecordPhotos(r).length, 0);
+            const fVal = parseFareValue(s.fare);
+            const fareTag = fVal !== ''
+                ? `<span class="tl-mini-tag fare">💰 ${isTransportStop(s.type) ? '車資' : '費用'} ${formatMoney(fVal)}</span>` : '';
             const remindTag = Number(s.remindBefore || 0) > 0
                 ? `<span class="tl-mini-tag remind">🔔 前${s.remindBefore}分</span>` : '';
             const photoTag = linkedRecs.length > 0
@@ -1598,7 +1688,7 @@ export async function mount(container, { openModuleSwitcher }) {
                   </div>
                   ${trText ? `<div class="tl-stop-pill">🚆 ${escapeHtml(trText)}</div>` : ''}
                   ${s.note ? `<div class="tl-stop-note">${escapeHtml(s.note)}</div>` : ''}
-                  ${(remindTag || photoTag) ? `<div class="tl-stop-tags">${remindTag}${photoTag}</div>` : ''}
+                  ${(fareTag || remindTag || photoTag) ? `<div class="tl-stop-tags">${fareTag}${remindTag}${photoTag}</div>` : ''}
                 </div>
                 <button type="button" class="tl-stop-cam" title="為這一站記事拍照">📷 記事</button>
               </div>
@@ -1620,6 +1710,7 @@ export async function mount(container, { openModuleSwitcher }) {
               <button type="button" class="tl-plan-btn" data-act="checklist">🎒 裝備</button>
               <button type="button" class="tl-plan-btn blue" data-act="edit">✏️ 編輯</button>
             </div>
+            ${fareSummaryHtml}
             ${plan.notes ? `<div class="tl-plan-note">💡 ${escapeHtml(plan.notes)}</div>` : ''}
             <div class="tl-stop-list">${stopsHtml || '<div style="color:#64748b;font-size:0.85rem;">尚未新增站點，請點「✏️ 編輯」加入。</div>'}</div>
           </div>
@@ -1707,6 +1798,20 @@ export async function mount(container, { openModuleSwitcher }) {
             .slice(0, 3)
             .map(([name]) => name);
 
+        let scopeTransport = 0;
+        let scopeOther = 0;
+        let scopeTotal = 0;
+        let scopeHasFare = false;
+        scopePlans.forEach((p) => {
+            const f = calcPlanFare(p);
+            if (f.hasAny) {
+                scopeHasFare = true;
+                scopeTransport += f.transport;
+                scopeOther += f.other;
+                scopeTotal += f.total;
+            }
+        });
+
         const rangeLabel = filterMode === 'day'
             ? formatDayHeader(selStr)
             : `${y}年${m + 1}月1日 - ${y}年${m + 1}月${new Date(y, m + 1, 0).getDate()}日`;
@@ -1717,6 +1822,13 @@ export async function mount(container, { openModuleSwitcher }) {
         $('tlRange').textContent = rangeLabel;
         $('tlStatDays').textContent = `${travelDaySet.size} 天`;
         $('tlStatPlaces').textContent = `${placeMap.size} 處`;
+        if (!scopeHasFare) {
+            $('tlStatFare').textContent = '尚未填寫';
+        } else if (scopeOther > 0) {
+            $('tlStatFare').textContent = `車資 $${scopeTransport.toLocaleString()} · 共 $${scopeTotal.toLocaleString()}`;
+        } else {
+            $('tlStatFare').textContent = formatMoney(scopeTransport);
+        }
         $('tlStatTopPlaces').textContent = topPlaces.length ? topPlaces.join(' · ') : '尚未安排或記錄地點';
 
         // 第 2 張卡片：出旅進度條
@@ -1803,6 +1915,7 @@ export async function mount(container, { openModuleSwitcher }) {
             const items = groups.get(day) || [];
             const plan = planMap.get(day);
             const dayPlaces = extractPlaces(plan ? [plan] : [], items);
+            const dayFare = plan ? calcPlanFare(plan) : { hasAny: false, total: 0 };
 
             const header = document.createElement('div');
             header.className = 'day-header';
@@ -1810,7 +1923,10 @@ export async function mount(container, { openModuleSwitcher }) {
                 ? `<span class="tl-day-pill-green">${(plan.stops || []).length} 站行程</span>`
                 : `<span class="tl-day-pill-green">${items.length} 筆記事</span>`;
             const bluePill = `<span class="tl-day-pill-blue">${dayPlaces.size} 地點</span>`;
-            header.innerHTML = `<span>${formatDayHeader(day)}</span><span class="tl-day-pills">${greenPill}${bluePill}</span>`;
+            const amberPill = dayFare.hasAny
+                ? `<span class="tl-day-pill-amber">$${dayFare.total.toLocaleString()}</span>`
+                : '';
+            header.innerHTML = `<span>${formatDayHeader(day)}</span><span class="tl-day-pills">${greenPill}${bluePill}${amberPill}</span>`;
             tl.appendChild(header);
 
             if (plan) {
@@ -1883,12 +1999,17 @@ export async function mount(container, { openModuleSwitcher }) {
         cachedPlans.forEach((p) => {
             const stops = p.stops || [];
             const done = stops.filter((s) => s.done).length;
+            const fareSum = calcPlanFare(p);
+            const fareLine = fareSum.hasAny
+                ? `💰 車資 ${formatMoney(fareSum.transport)} · 其他 ${formatMoney(fareSum.other)} · 合計 ${formatMoney(fareSum.total)}`
+                : '💰 車資／費用：尚未填寫';
             const item = document.createElement('div');
             item.className = 'tl-plan-list-item';
             item.innerHTML = `
               <div class="tl-plan-list-date">${formatDayHeader(p.date)} · ${done}/${stops.length} 站</div>
               <div style="font-weight:800;font-size:0.96rem;color:#0f172a;line-height:1.35;">${escapeHtml(p.title)}</div>
               ${p.routeInfo ? `<div style="font-size:0.8rem;color:#475569;margin-top:0.2rem;">${escapeHtml(p.routeInfo)}</div>` : ''}
+              <div style="font-size:0.8rem;font-weight:700;color:#b45309;margin-top:0.25rem;font-variant-numeric:tabular-nums;">${fareLine}</div>
               <div style="display:flex;flex-wrap:wrap;gap:0.375rem;margin-top:0.6rem;">
                 <button type="button" class="tl-plan-btn primary" data-act="goto">📅 查看當日</button>
                 <button type="button" class="tl-plan-btn blue" data-act="edit">✏️ 編輯</button>
@@ -1956,8 +2077,11 @@ export async function mount(container, { openModuleSwitcher }) {
             ].map((o) => `<option value="${o.v}"${Number(s.remindBefore || 0) === o.v ? ' selected' : ''}>🔔 ${o.l}</option>`).join('');
 
             const quickChips = QUICK_TRANSPORTS.map((t) =>
-                `<button type="button" class="tl-chip" data-tr="${t}">${t}</button>`
+                `<button type="button" class="tl-chip tr-chip" data-tr="${t}">${t}</button>`
             ).join('');
+
+            const fareVal = parseFareValue(s.fare);
+            const fareLabel = isTransportStop(s.type) ? '車資 / 交通費（元）' : '費用 / 門票餐飲（元）';
 
             card.innerHTML = `
               <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -1988,6 +2112,14 @@ export async function mount(container, { openModuleSwitcher }) {
                 <input type="text" class="pe-train" value="${escapeHtml(s.trainNo || '')}" placeholder="選填：例如 1137次 07:42（往中壢）" />
               </div>
               <div class="tl-field">
+                <label class="pe-fare-label">${fareLabel}</label>
+                <input type="number" min="0" step="1" inputmode="numeric" class="pe-fare" value="${fareVal === '' ? '' : fareVal}" placeholder="選填：輸入金額，或點下方 0（TPASS / 免費）" />
+                <div class="tl-chip-row">
+                  <button type="button" class="tl-chip fare-chip" data-fare="0">0（TPASS / 免費）</button>
+                  <button type="button" class="tl-chip fare-chip" data-fare="">清除</button>
+                </div>
+              </div>
+              <div class="tl-field">
                 <label>備註 / 補給提醒</label>
                 <input type="text" class="pe-note" value="${escapeHtml(s.note || '')}" placeholder="選填：吃飯糰與熱茶、注意拉繩防滑..." />
               </div>
@@ -2002,17 +2134,36 @@ export async function mount(container, { openModuleSwitcher }) {
             `;
 
             card.querySelector('.pe-time').addEventListener('input', (e) => { s.time = e.target.value; });
-            card.querySelector('.pe-type').addEventListener('change', (e) => { s.type = e.target.value; });
+            card.querySelector('.pe-type').addEventListener('change', (e) => {
+                s.type = e.target.value;
+                card.querySelector('.pe-fare-label').textContent = isTransportStop(s.type) ? '車資 / 交通費（元）' : '費用 / 門票餐飲（元）';
+                updateDraftFareSummary();
+            });
             card.querySelector('.pe-title').addEventListener('input', (e) => { s.title = e.target.value; });
             const trInput = card.querySelector('.pe-transport');
             trInput.addEventListener('input', (e) => { s.transport = e.target.value; });
-            card.querySelectorAll('.tl-chip').forEach((chip) => {
+            card.querySelectorAll('.tr-chip').forEach((chip) => {
                 chip.addEventListener('click', () => {
                     s.transport = chip.dataset.tr;
                     trInput.value = s.transport;
                 });
             });
             card.querySelector('.pe-train').addEventListener('input', (e) => { s.trainNo = e.target.value; });
+
+            const fareInput = card.querySelector('.pe-fare');
+            fareInput.addEventListener('input', (e) => {
+                s.fare = parseFareValue(e.target.value);
+                updateDraftFareSummary();
+            });
+            card.querySelectorAll('.fare-chip').forEach((chip) => {
+                chip.addEventListener('click', () => {
+                    const nextVal = chip.dataset.fare;
+                    s.fare = parseFareValue(nextVal);
+                    fareInput.value = s.fare === '' ? '' : String(s.fare);
+                    updateDraftFareSummary();
+                });
+            });
+
             card.querySelector('.pe-note').addEventListener('input', (e) => { s.note = e.target.value; });
             card.querySelector('.pe-remind').addEventListener('change', (e) => { s.remindBefore = Number(e.target.value); });
 
@@ -2036,6 +2187,7 @@ export async function mount(container, { openModuleSwitcher }) {
                     title: '',
                     transport: '',
                     trainNo: '',
+                    fare: '',
                     note: '',
                     remindBefore: 0,
                     done: false
@@ -2049,6 +2201,8 @@ export async function mount(container, { openModuleSwitcher }) {
 
             listEl.appendChild(card);
         });
+
+        updateDraftFareSummary();
     }
 
     function applyStopTemplate(kind) {
@@ -2056,19 +2210,19 @@ export async function mount(container, { openModuleSwitcher }) {
         const ts = Date.now();
         if (kind === 'hike') {
             draftStops = [
-                { id: `st_${ts}_1`, time: '07:45', type: 'transport', title: '汐止站 → 起點車站', transport: '台鐵區間車', trainNo: '', note: '持 TPASS 搭車', remindBefore: 20, done: false },
-                { id: `st_${ts}_2`, time: '08:40', type: 'trailhead', title: '登山步道入口', transport: '步行', trainNo: '', note: '', remindBefore: 0, done: false },
-                { id: `st_${ts}_3`, time: '10:00', type: 'summit', title: '山頂觀景台', transport: '', trainNo: '', note: '享用自製飯糰與熱茶', remindBefore: 0, done: false },
-                { id: `st_${ts}_4`, time: '11:40', type: 'food', title: '下山老街補給', transport: '', trainNo: '', note: '在地小吃 / 午餐', remindBefore: 0, done: false },
-                { id: `st_${ts}_5`, time: '12:45', type: 'return', title: '返程車站 → 汐止站', transport: '台鐵區間車', trainNo: '', note: '下山前 15 分鐘確認班次', remindBefore: 15, done: false }
+                { id: `st_${ts}_1`, time: '07:45', type: 'transport', title: '汐止站 → 起點車站', transport: '台鐵區間車', trainNo: '', fare: '', note: '持 TPASS 搭車', remindBefore: 20, done: false },
+                { id: `st_${ts}_2`, time: '08:40', type: 'trailhead', title: '登山步道入口', transport: '步行', trainNo: '', fare: '', note: '', remindBefore: 0, done: false },
+                { id: `st_${ts}_3`, time: '10:00', type: 'summit', title: '山頂觀景台', transport: '', trainNo: '', fare: '', note: '享用自製飯糰與熱茶', remindBefore: 0, done: false },
+                { id: `st_${ts}_4`, time: '11:40', type: 'food', title: '下山老街補給', transport: '', trainNo: '', fare: '', note: '在地小吃 / 午餐', remindBefore: 0, done: false },
+                { id: `st_${ts}_5`, time: '12:45', type: 'return', title: '返程車站 → 汐止站', transport: '台鐵區間車', trainNo: '', fare: '', note: '下山前 15 分鐘確認班次', remindBefore: 15, done: false }
             ];
         } else {
             draftStops = [
-                { id: `st_${ts}_1`, time: '08:30', type: 'transport', title: '出發前往目的地', transport: '台鐵區間車', trainNo: '', note: '', remindBefore: 20, done: false },
-                { id: `st_${ts}_2`, time: '09:30', type: 'spot', title: '上午散步景點', transport: '步行', trainNo: '', note: '', remindBefore: 0, done: false },
-                { id: `st_${ts}_3`, time: '12:00', type: 'food', title: '在地午餐', transport: '', trainNo: '', note: '', remindBefore: 0, done: false },
-                { id: `st_${ts}_4`, time: '14:00', type: 'spot', title: '下午慢遊景點', transport: '步行', trainNo: '', note: '', remindBefore: 0, done: false },
-                { id: `st_${ts}_5`, time: '16:30', type: 'return', title: '搭車返家', transport: '台鐵區間車', trainNo: '', note: '', remindBefore: 15, done: false }
+                { id: `st_${ts}_1`, time: '08:30', type: 'transport', title: '出發前往目的地', transport: '台鐵區間車', trainNo: '', fare: '', note: '', remindBefore: 20, done: false },
+                { id: `st_${ts}_2`, time: '09:30', type: 'spot', title: '上午散步景點', transport: '步行', trainNo: '', fare: '', note: '', remindBefore: 0, done: false },
+                { id: `st_${ts}_3`, time: '12:00', type: 'food', title: '在地午餐', transport: '', trainNo: '', fare: '', note: '', remindBefore: 0, done: false },
+                { id: `st_${ts}_4`, time: '14:00', type: 'spot', title: '下午慢遊景點', transport: '步行', trainNo: '', fare: '', note: '', remindBefore: 0, done: false },
+                { id: `st_${ts}_5`, time: '16:30', type: 'return', title: '搭車返家', transport: '台鐵區間車', trainNo: '', fare: '', note: '', remindBefore: 15, done: false }
             ];
         }
         renderDraftStops();
@@ -2085,7 +2239,7 @@ export async function mount(container, { openModuleSwitcher }) {
         $('tlPE_Transport').value = (plan && plan.transportSummary) || '';
         $('tlPE_Notes').value = (plan && plan.notes) || '';
         draftStops = (plan && Array.isArray(plan.stops))
-            ? JSON.parse(JSON.stringify(plan.stops))
+            ? JSON.parse(JSON.stringify(plan.stops)).map((s) => ({ ...s, fare: parseFareValue(s.fare) }))
             : [];
         if (!isExisting && draftStops.length === 0) {
             applyStopTemplate('hike');
@@ -2209,7 +2363,6 @@ export async function mount(container, { openModuleSwitcher }) {
             return;
         }
 
-        // 依照片張數分批（每批最多 15 張）
         const batches = [];
         let curBatch = { items: [], photoCount: 0 };
         targetRecs.forEach((rec) => {
@@ -2261,7 +2414,6 @@ export async function mount(container, { openModuleSwitcher }) {
         locInput.placeholder = '例如：礁溪、台北101';
     }
 
-    // 渲染編輯表單內的多張照片預覽與單張刪除按鈕
     function renderFormPhotos() {
         const grid = $('tlPhotoGrid');
         const emptyHint = $('tlPhotoEmpty');
@@ -2347,13 +2499,11 @@ export async function mount(container, { openModuleSwitcher }) {
         autoFillLocation();
     });
 
-    // 燈箱關閉
     $('tlCloseViewer').addEventListener('click', () => $('tlPhotoViewerModal').classList.remove('open'));
     $('tlPhotoViewerModal').addEventListener('click', (e) => {
         if (e.target.id === 'tlPhotoViewerModal') $('tlPhotoViewerModal').classList.remove('open');
     });
 
-    // 上半部三卡與藍色導覽列快捷入口
     $('tlOpenPlans').addEventListener('click', openPlanManager);
     $('tlNavPlanLink').addEventListener('click', openPlanManager);
     $('tlCard2ManageBtn').addEventListener('click', openPlanManager);
@@ -2376,6 +2526,7 @@ export async function mount(container, { openModuleSwitcher }) {
             title: '',
             transport: '',
             trainNo: '',
+            fare: '',
             note: '',
             remindBefore: 0,
             done: false
@@ -2396,7 +2547,9 @@ export async function mount(container, { openModuleSwitcher }) {
             routeInfo: $('tlPE_Route').value.trim(),
             transportSummary: $('tlPE_Transport').value.trim(),
             notes: $('tlPE_Notes').value.trim(),
-            stops: draftStops.filter((s) => s.title.trim() || s.time.trim())
+            stops: draftStops
+                .filter((s) => s.title.trim() || s.time.trim() || parseFareValue(s.fare) !== '')
+                .map((s) => ({ ...s, fare: parseFareValue(s.fare) }))
         };
 
         await saveRecord(PLAN_MODULE_ID, planObj);
@@ -2432,7 +2585,7 @@ export async function mount(container, { openModuleSwitcher }) {
         const preset = getSpring2027Preset();
         const exists = cachedPlans.some((p) => p.id.startsWith('plan_2027-02-'));
         const msg = exists
-            ? '偵測到已有 2027 春節行程，是否重新載入並更新這 7 天企劃？'
+            ? '偵測到已有 2027 春節行程，是否重新載入並更新這 7 天企劃？（若已自訂過車次或車資會被覆蓋）'
             : '確定要一鍵匯入 2027/02/04～02/10《台鐵北部 7 日低山漫步企劃》嗎？';
         if (!confirm(msg)) return;
 
@@ -2444,7 +2597,7 @@ export async function mount(container, { openModuleSwitcher }) {
         filterMode = 'month';
         await refresh();
         renderPlanManagerList();
-        alert('🎉 已成功匯入 2027 春節 7 日低山行程！\n可點任一天「查看當日」或「✏️ 編輯」填入確切火車車次。');
+        alert('🎉 已成功匯入 2027 春節 7 日低山行程！\n可點任一天「查看當日」或「✏️ 編輯」填入確切火車車次與車資。');
     });
 
     $('tlPlanExportBtn').addEventListener('click', () => {
@@ -2507,7 +2660,6 @@ export async function mount(container, { openModuleSwitcher }) {
         }
     });
 
-    // 裝備清單 Modal
     $('tlOpenChecklist').addEventListener('click', openChecklistModal);
     $('tlCloseChecklist').addEventListener('click', () => $('tlChecklistModal').classList.remove('open'));
     $('tlChecklistModal').addEventListener('click', (e) => {
@@ -2530,7 +2682,6 @@ export async function mount(container, { openModuleSwitcher }) {
         refresh();
     });
 
-    // 日曆、匯出、批次整理、相機、儲存與導覽事件
     $('tlOpenCal').addEventListener('click', () => {
         calDate = new Date(viewDate.getFullYear(), viewDate.getMonth(), 1);
         renderCalendar();
@@ -2603,7 +2754,6 @@ export async function mount(container, { openModuleSwitcher }) {
         $('tlModeNormal').classList.remove('active');
     });
 
-    // 相機拍照（累加至同筆記事）
     $('tlOpenCam').addEventListener('click', async () => {
         const result = await openCamera({ boxEnabled: preferBox });
         if (result) {
@@ -2614,7 +2764,6 @@ export async function mount(container, { openModuleSwitcher }) {
         }
     });
 
-    // 手機相簿多選加入
     $('tlAddAlbumBtn').addEventListener('click', () => $('tlAlbumInput').click());
     $('tlAlbumInput').addEventListener('change', async (e) => {
         const files = Array.from(e.target.files || []);
