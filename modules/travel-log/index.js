@@ -1,4 +1,5 @@
 import { openCamera } from '../../core/camera.js';
+import { getModuleName } from '../../core/settings.js';
 import {
     getRecordsByModule,
     saveRecord,
@@ -15,11 +16,6 @@ const NOTIFY_PREF_KEY = 'yhc_travel_notify_enabled';
 const FARE_OVERRIDES_KEY = 'yhc_travel_fare_overrides_v1';
 const DEFAULT_PARTY_KEY = 'yhc_travel_default_party_v1';
 const BATCH_SIZE = 15;
-const FONT_MODES = [
-    { cls: '', label: '字：標準' },
-    { cls: 'font-lg', label: '字：大' },
-    { cls: 'font-xl', label: '字：特大' }
-];
 const WEEKDAYS = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
 const STOP_TYPES = [
     { value: 'transport', icon: '🚆', label: '去程交通', defaultCat: '交通' },
@@ -818,6 +814,9 @@ function injectPlanStyles() {
       .tl-ft-label { display: block; font-size: 0.74rem; color: #475569; font-weight: 700; margin-bottom: 0.2rem; }
       .tl-ft-foot { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; font-size: 0.8rem; color: #334155; }
       .tl-ft-badge { font-size: 0.7rem; background: #dbeafe; color: #1d4ed8; padding: 0.08rem 0.4rem; border-radius: 999px; font-weight: 700; }
+      @media (min-width: 768px) {
+        .tl-plan-card { grid-column: 1 / -1; }
+      }
     `;
     document.head.appendChild(style);
 }
@@ -1020,9 +1019,8 @@ export async function mount(container, { openModuleSwitcher }) {
     <section id="tlListView" class="view active">
       <header class="topbar">
         <button class="icon-btn" id="tlMenu" title="切換功能模組">☰</button>
-        <div class="topbar-title">旅遊</div>
+        <div class="topbar-title" id="tlTopbarTitle">${escapeHtml(getModuleName('travel-log', '旅遊'))}</div>
         <div class="topbar-right">
-          <button class="icon-btn" id="tlFontBtn" title="切換字體大小" style="font-size:0.875rem;font-weight:700;width:auto;padding:0 0.5rem;">Aa</button>
           <button class="icon-btn" id="tlSearchBtn" title="搜尋">🔍</button>
         </div>
       </header>
@@ -1462,20 +1460,6 @@ export async function mount(container, { openModuleSwitcher }) {
         window.scrollTo({ top: 0, behavior: 'instant' });
     }
 
-    let fontIdx = Number(localStorage.getItem('yhc_font_idx') || 0) % FONT_MODES.length;
-    function applyFontMode() {
-        document.body.classList.remove('font-lg', 'font-xl');
-        const mode = FONT_MODES[fontIdx];
-        if (mode.cls) document.body.classList.add(mode.cls);
-        $('tlFontBtn').textContent = mode.label;
-        localStorage.setItem('yhc_font_idx', String(fontIdx));
-    }
-    applyFontMode();
-    $('tlFontBtn').addEventListener('click', () => {
-        fontIdx = (fontIdx + 1) % FONT_MODES.length;
-        applyFontMode();
-    });
-
     async function updateStorageUI() {
         const st = await getStorageStatus();
         const offlineTag = navigator.onLine ? '' : ' · 離線';
@@ -1646,17 +1630,25 @@ export async function mount(container, { openModuleSwitcher }) {
               </div>
             `;
 
+            const headTitle = row.querySelector('.tl-ft-row-head > span');
+            const markModified = () => {
+                entry._isOverride = true;
+                if (!headTitle.querySelector('.tl-ft-badge')) {
+                    headTitle.insertAdjacentHTML('beforeend', ' <span class="tl-ft-badge">本機已修改</span>');
+                }
+            };
+
             row.querySelector('.ft-adult').addEventListener('input', (e) => {
                 entry.adult = normalizeNullableNum(e.target.value);
-                entry._isOverride = true;
+                markModified();
             });
             row.querySelector('.ft-half').addEventListener('input', (e) => {
                 entry.half = normalizeNullableNum(e.target.value);
-                entry._isOverride = true;
+                markModified();
             });
             row.querySelector('.ft-tpass').addEventListener('change', (e) => {
                 entry.tpassEligible = e.target.checked;
-                entry._isOverride = true;
+                markModified();
             });
             row.querySelector('.ft-del').addEventListener('click', () => {
                 if (confirm(`確定要從票價表移除「${key}」嗎？`)) {
@@ -1879,10 +1871,7 @@ export async function mount(container, { openModuleSwitcher }) {
         const y = viewDate.getFullYear(), m = viewDate.getMonth();
         const monthPrefix = `${y}-${pad(m + 1)}`;
         const selStr = toDateStr(selectedDate);
-        const monthRecs = records.filter((r) => {
-            const d = new Date(r.timestamp);
-            return d.getFullYear() === y && d.getMonth() === m;
-        });
+        const monthRecs = records.filter((r) => (r.timestamp || '').startsWith(monthPrefix));
 
         const scopeRecs = filterMode === 'day'
             ? records.filter((r) => (r.timestamp || '').startsWith(selStr))
@@ -2459,10 +2448,8 @@ export async function mount(container, { openModuleSwitcher }) {
 
         let pool = cachedRecords.filter((r) => getRecordPhotos(r).length > 0);
         if (exportScope === 'month') {
-            pool = pool.filter((r) => {
-                const d = new Date(r.timestamp);
-                return d.getFullYear() === y && d.getMonth() === m;
-            });
+            const monthPrefix = `${y}-${pad(m + 1)}`;
+            pool = pool.filter((r) => (r.timestamp || '').startsWith(monthPrefix));
         } else if (exportScope === 'range') {
             pool = pool.filter((r) => {
                 const day = (r.timestamp || '').slice(0, 10);
@@ -2798,8 +2785,8 @@ export async function mount(container, { openModuleSwitcher }) {
         selectedDate = new Date(y, m - 1, d);
         viewDate = new Date(y, m - 1, 1);
         expandedPlanDates.add(date);
-        await refresh();
         if (editingPlanReturnView === 'tlPlanListView') {
+            await refresh();
             renderPlanManagerList();
             showView('tlPlanListView');
         } else {
@@ -3119,8 +3106,15 @@ export async function mount(container, { openModuleSwitcher }) {
     $('tlNavSearch').addEventListener('click', toggleSearch);
     $('tlSearchInput').addEventListener('input', (e) => { searchQuery = e.target.value; refresh(); });
 
-    window.addEventListener('online', updateStorageUI);
-    window.addEventListener('offline', updateStorageUI);
+    const onNetChange = () => updateStorageUI();
+    const onSettingsChanged = () => {
+        const titleEl = $('tlTopbarTitle');
+        if (titleEl) titleEl.textContent = getModuleName('travel-log', '旅遊');
+        
+    };
+    window.addEventListener('online', onNetChange);
+    window.addEventListener('offline', onNetChange);
+    window.addEventListener('app:settings-changed', onSettingsChanged);
 
     const timer = setInterval(() => {
         if (!container.isConnected) {
@@ -3132,4 +3126,11 @@ export async function mount(container, { openModuleSwitcher }) {
 
     await loadFareData();
     await refresh();
+
+    return () => {
+        clearInterval(timer);
+        window.removeEventListener('online', onNetChange);
+        window.removeEventListener('offline', onNetChange);
+        window.removeEventListener('app:settings-changed', onSettingsChanged);
+    };
 }
