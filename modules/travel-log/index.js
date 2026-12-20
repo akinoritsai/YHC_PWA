@@ -12,6 +12,8 @@ const MODULE_ID = 'travel-log';
 const PLAN_MODULE_ID = 'travel-plan';
 const CHECKLIST_STORAGE_KEY = 'yhc_travel_checklist_v1';
 const NOTIFY_PREF_KEY = 'yhc_travel_notify_enabled';
+const FARE_OVERRIDES_KEY = 'yhc_travel_fare_overrides_v1';
+const DEFAULT_PARTY_KEY = 'yhc_travel_default_party_v1';
 const BATCH_SIZE = 15;
 const FONT_MODES = [
     { cls: '', label: '字：標準' },
@@ -28,6 +30,26 @@ const STOP_TYPES = [
     { value: 'return', icon: '🏠', label: '回程交通', defaultCat: '交通' }
 ];
 const QUICK_TRANSPORTS = ['台鐵區間車', '台鐵區間快', '步行', '捷運', '公車', '開車'];
+
+const DEFAULT_FARE_ROUTES = {
+    '汐科站↔汐止站': { adult: null, half: null, tpassEligible: true },
+    '山佳站↔汐止站': { adult: null, half: null, tpassEligible: true },
+    '汐止站↔鶯歌站': { adult: null, half: null, tpassEligible: true },
+    '四腳亭站↔汐止站': { adult: null, half: null, tpassEligible: true },
+    '松山站↔汐止站': { adult: null, half: null, tpassEligible: true },
+    '三貂嶺站↔汐止站': { adult: null, half: null, tpassEligible: true },
+    '汐止站↔猴硐站': { adult: null, half: null, tpassEligible: true },
+    '牡丹站↔汐止站': { adult: null, half: null, tpassEligible: true },
+    '汐止站↔雙溪站': { adult: null, half: null, tpassEligible: true },
+    '牡丹站↔雙溪站': { adult: null, half: null, tpassEligible: true }
+};
+
+let baseFareJson = {
+    updatedAt: '',
+    note: '',
+    routes: JSON.parse(JSON.stringify(DEFAULT_FARE_ROUTES))
+};
+let fareSourceLabel = '預設空白表（尚未讀取 JSON）';
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -51,30 +73,250 @@ function isTransportStop(type) {
     return type === 'transport' || type === 'return';
 }
 function parseFareValue(val) {
-    if (val === '' || val === null || val === undefined) return '';
+    if (val === null || val === undefined) return '';
+    if (typeof val === 'string' && val.trim() === '') return '';
     const n = Number(val);
     return Number.isFinite(n) && n >= 0 ? Math.round(n) : '';
 }
-function calcStopsFare(stops = []) {
-    let transport = 0;
-    let other = 0;
-    let hasAny = false;
-    stops.forEach((s) => {
-        const v = parseFareValue(s.fare);
-        if (v !== '') {
-            hasAny = true;
-            if (isTransportStop(s.type)) transport += v;
-            else other += v;
-        }
-    });
-    return { transport, other, total: transport + other, hasAny };
-}
-function calcPlanFare(plan) {
-    return calcStopsFare(plan?.stops || []);
+function normalizeNullableNum(val) {
+    if (val === null || val === undefined) return null;
+    if (typeof val === 'string' && val.trim() === '') return null;
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
 }
 function formatMoney(n) {
     return `NT$ ${Number(n || 0).toLocaleString()}`;
 }
+
+// ===== 多條件車資計算：雙向路線正規化、靜態 JSON ＋ 本機覆寫層、TPASS 與全／半票拆分 =====
+function normalizeStationName(raw) {
+    const clean = String(raw || '')
+        .replace(/[（(][^）)]*[）)]/g, '')
+        .replace(/\s+/g, '')
+        .replace(/(返家|出站|進站|出發|返回)$/g, '')
+        .replace(/(車站|站)$/g, '')
+        .trim();
+    if (!clean) return '';
+    return `${clean}站`;
+}
+
+function normalizeRouteKey(title) {
+    const clean = String(title || '').replace(/[（(][^）)]*[）)]/g, '');
+    const parts = clean.split(/→|->|↔|至/);
+    if (parts.length < 2) return '';
+    const a = normalizeStationName(parts[0]);
+    const b = normalizeStationName(parts[parts.length - 1]);
+    if (!a || !b || a === b) return '';
+    return [a, b].sort((x, y) => x.localeCompare(y, 'zh-Hant')).join('↔');
+}
+
+function loadFareOverrides() {
+    try {
+        const raw = localStorage.getItem(FARE_OVERRIDES_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+        return {};
+    }
+}
+function saveFareOverrides(map) {
+    localStorage.setItem(FARE_OVERRIDES_KEY, JSON.stringify(map || {}));
+}
+
+async function loadFareData() {
+    const fallbackRoutes = JSON.parse(JSON.stringify(DEFAULT_FARE_ROUTES));
+    try {
+        const jsonUrl = new URL('../../data/tra-fares.json', import.meta.url).href;
+        const res = await fetch(jsonUrl, { cache: 'no-cache' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const incoming = (data && data.routes && typeof data.routes === 'object') ? data.routes : {};
+        const merged = { ...fallbackRoutes };
+        Object.keys(incoming).forEach((k) => {
+            const normKey = normalizeRouteKey(k) || k;
+            const e = incoming[k] || {};
+            merged[normKey] = {
+                adult: normalizeNullableNum(e.adult),
+                half: normalizeNullableNum(e.half),
+                tpassEligible: e.tpassEligible !== false
+            };
+        });
+        baseFareJson = {
+            updatedAt: String(data?.updatedAt || ''),
+            note: String(data?.note || ''),
+            routes: merged
+        };
+        fareSourceLabel = `已載入 data/tra-fares.json${baseFareJson.updatedAt ? `（${baseFareJson.updatedAt}）` : ''}`;
+    } catch {
+        baseFareJson = { updatedAt: '', note: '', routes: fallbackRoutes };
+        fareSourceLabel = '未找到 data/tra-fares.json（使用內建空白區間表，可於此直接填寫）';
+    }
+}
+
+function getMergedFareTable() {
+    const overrides = loadFareOverrides();
+    const routes = {};
+    Object.keys(baseFareJson.routes || {}).forEach((k) => {
+        routes[k] = { ...baseFareJson.routes[k], _isOverride: false, _isCustom: false };
+    });
+    Object.keys(overrides).forEach((k) => {
+        const e = overrides[k];
+        if (!e || e._deleted) {
+            delete routes[k];
+            return;
+        }
+        const existedInBase = Boolean(baseFareJson.routes?.[k]);
+        routes[k] = {
+            adult: normalizeNullableNum(e.adult),
+            half: normalizeNullableNum(e.half),
+            tpassEligible: e.tpassEligible !== false,
+            _isOverride: true,
+            _isCustom: !existedInBase
+        };
+    });
+    return { updatedAt: baseFareJson.updatedAt, routes };
+}
+
+function normalizeParty(party) {
+    const p = party || {};
+    const mode = p.tpassMode === 'monthly' ? 'monthly' : 'payg';
+    return {
+        tpassMode: mode,
+        tpassCount: Math.max(0, Math.round(Number(p.tpassCount ?? 0) || 0)),
+        adultCount: Math.max(0, Math.round(Number(p.adultCount ?? 1) || 0)),
+        halfCount: Math.max(0, Math.round(Number(p.halfCount ?? 0) || 0))
+    };
+}
+
+function loadDefaultParty() {
+    try {
+        const raw = localStorage.getItem(DEFAULT_PARTY_KEY);
+        if (raw) return normalizeParty(JSON.parse(raw));
+    } catch { /* ignore */ }
+    return normalizeParty({ tpassMode: 'payg', tpassCount: 0, adultCount: 1, halfCount: 0 });
+}
+
+function saveDefaultParty(party) {
+    localStorage.setItem(DEFAULT_PARTY_KEY, JSON.stringify(normalizeParty(party)));
+}
+
+function formatPartyLabel(party) {
+    const p = normalizeParty(party);
+    const parts = [];
+    if (p.tpassCount > 0) parts.push(p.tpassMode === 'monthly' ? `TPASS月票 ${p.tpassCount}人` : `TPASS常客 ${p.tpassCount}人`);
+    if (p.adultCount > 0) parts.push(`全票 ${p.adultCount}人`);
+    if (p.halfCount > 0) parts.push(`半票 ${p.halfCount}人`);
+    return parts.length ? parts.join(' + ') : '同行人數 0';
+}
+
+function computeStopFare(stop, fareTable, party) {
+    const manual = parseFareValue(stop.fare);
+    if (manual !== '') {
+        return { amount: manual, source: 'manual', detail: `手動覆寫 ${formatMoney(manual)}`, routeKey: normalizeRouteKey(stop.title) };
+    }
+
+    if (!isTransportStop(stop.type)) {
+        return { amount: null, source: 'none', detail: '', routeKey: '' };
+    }
+
+    const tr = String(stop.transport || '').trim();
+    if (tr === '步行') {
+        return { amount: 0, source: 'auto', detail: '步行 NT$ 0', routeKey: '' };
+    }
+    if (tr === '開車') {
+        return { amount: 0, source: 'auto', detail: '自行開車 NT$ 0（油資／過路費可手動填）', routeKey: '' };
+    }
+
+    const routeKey = normalizeRouteKey(stop.title);
+    if (!routeKey) {
+        return { amount: null, source: 'missing', detail: '站名未含起訖格式（如「汐止站 → 鶯歌站」），請手動填寫', routeKey: '' };
+    }
+
+    const entry = fareTable?.routes?.[routeKey];
+    if (!entry || entry.adult === null || entry.adult === undefined) {
+        return { amount: null, source: 'missing', detail: `票價表尚未填入「${routeKey}」`, routeKey };
+    }
+
+    const adultUnit = Number(entry.adult);
+    if (!Number.isFinite(adultUnit) || adultUnit < 0) {
+        return { amount: null, source: 'missing', detail: `票價表「${routeKey}」金額異常`, routeKey };
+    }
+
+    const hasExactHalf = entry.half !== null && entry.half !== undefined && Number.isFinite(Number(entry.half));
+    const halfUnit = hasExactHalf ? Number(entry.half) : Math.round(adultUnit * 0.5);
+
+    const p = normalizeParty(party);
+    const totalPeople = p.tpassCount + p.adultCount + p.halfCount;
+    if (totalPeople === 0) {
+        return { amount: 0, source: 'auto', detail: `同行人數為 0（單人全票參考 ${formatMoney(adultUnit)}）`, routeKey };
+    }
+
+    const tpassValid = Boolean(entry.tpassEligible) && p.tpassMode === 'monthly';
+    const effectiveTpass = tpassValid ? p.tpassCount : 0;
+    const effectiveAdult = p.adultCount + (tpassValid ? 0 : p.tpassCount);
+    const total = Math.round((effectiveAdult * adultUnit) + (p.halfCount * halfUnit));
+
+    const parts = [];
+    if (effectiveTpass > 0) parts.push(`TPASS月票 ${effectiveTpass}人 $0`);
+    if (effectiveAdult > 0) {
+        if (p.tpassCount > 0 && !tpassValid) {
+            const reason = p.tpassMode === 'payg' ? '含一般/常客卡照價計' : '非月票區改全票';
+            parts.push(`全票 ${effectiveAdult}人×$${adultUnit}（${reason}）`);
+        } else {
+            parts.push(`全票 ${effectiveAdult}人×$${adultUnit}`);
+        }
+    }
+    if (p.halfCount > 0) {
+        parts.push(`半票 ${p.halfCount}人×$${halfUnit}${hasExactHalf ? '' : '（5折估）'}`);
+    }
+
+    return {
+        amount: total,
+        source: 'auto',
+        detail: parts.join(' + '),
+        routeKey
+    };
+}
+
+function calcStopsFare(stops = [], party = null) {
+    const fareTable = getMergedFareTable();
+    const resolvedParty = normalizeParty(party || loadDefaultParty());
+    let transport = 0;
+    let other = 0;
+    let hasAny = false;
+    let autoCount = 0;
+    let manualCount = 0;
+    let missingCount = 0;
+
+    stops.forEach((s) => {
+        const res = computeStopFare(s, fareTable, resolvedParty);
+        if (res.amount !== null) {
+            hasAny = true;
+            if (isTransportStop(s.type)) transport += res.amount;
+            else other += res.amount;
+            if (res.source === 'auto') autoCount++;
+            if (res.source === 'manual') manualCount++;
+        } else if (res.source === 'missing') {
+            missingCount++;
+        }
+    });
+
+    return {
+        transport,
+        other,
+        total: transport + other,
+        hasAny,
+        autoCount,
+        manualCount,
+        missingCount,
+        party: resolvedParty
+    };
+}
+
+function calcPlanFare(plan) {
+    return calcStopsFare(plan?.stops || [], plan?.party || loadDefaultParty());
+}
+
 function dataUrlToFile(dataUrl, filename) {
     const [meta, base64] = dataUrl.split(',');
     const mime = (meta.match(/:(.*?);/) || [])[1] || 'image/jpeg';
@@ -84,7 +326,6 @@ function dataUrlToFile(dataUrl, filename) {
     return new File([arr], filename, { type: mime });
 }
 
-// 取得紀錄內的所有照片（相容舊版單張 photo 與新版多張 photos 陣列）
 function getRecordPhotos(rec) {
     if (!rec) return [];
     if (Array.isArray(rec.photos) && rec.photos.length) return rec.photos.filter(Boolean);
@@ -92,7 +333,6 @@ function getRecordPhotos(rec) {
     return [];
 }
 
-// 從手機相簿選圖時自動壓縮尺寸，節省 IndexedDB 空間
 function compressImageFile(file, maxDim = 1600, quality = 0.82) {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
@@ -124,7 +364,6 @@ function compressImageFile(file, maxDim = 1600, quality = 0.82) {
     });
 }
 
-// 萃取造訪地點清單（排除純交通接駁站，聚焦實際出遊地點）
 function extractPlaces(plans, records) {
     const placeCounts = new Map();
     const addPlace = (raw) => {
@@ -150,6 +389,7 @@ function extractPlaces(plans, records) {
 
 // 內建 2027 農曆春節《台鐵北部 7 日低山漫步企劃》資料
 function getSpring2027Preset() {
+    const defaultParty = loadDefaultParty();
     return [
         {
             id: 'plan_2027-02-04',
@@ -158,6 +398,7 @@ function getSpring2027Preset() {
             routeInfo: '往返約 2.5 小時 · 4.5 km · 海拔 320m',
             transportSummary: '汐止站→汐科站(北站)區間車(約3分)或步行，TPASS 適用',
             notes: '離家最近的春節暖身路線，不需長途搭車就能同時收集溪畔櫻花、茶園風光與遠眺 101 的開闊視野。',
+            party: { ...defaultParty },
             stops: [
                 { id: 's1_1', time: '07:45', type: 'transport', title: '汐止站 → 汐科站', transport: '台鐵區間車', trainNo: '往台北/樹林 07:45~08:15 (約10~15分一班，車程3分；或直接步行)', fare: '', note: '持 TPASS 進出站', remindBefore: 15, done: false },
                 { id: 's1_2', time: '08:00', type: 'trailhead', title: '康誥坑溪賞櫻步道', transport: '步行', trainNo: '', fare: '', note: '汐科站北站出發，沿溪畔欣賞 2 月初綻放的河津櫻與山櫻花', remindBefore: 0, done: false },
@@ -175,6 +416,7 @@ function getSpring2027Preset() {
             routeInfo: 'A進B出約 3 小時 · 7.6 km · 海拔 375m',
             transportSummary: '汐止→山佳(45分) / 鶯歌→汐止(50分)，TPASS 適用',
             notes: '經典 Sarasa 流「A進B出」路線！林間岔路較多，出發前請先存好離線軌跡（若想輕鬆下坡也可反向鶯歌上、山佳下）。',
+            party: { ...defaultParty },
             stops: [
                 { id: 's2_1', time: '07:30', type: 'transport', title: '汐止站 → 山佳站', transport: '台鐵區間車', trainNo: '往中壢/新竹 07:30~08:00 (約15~20分一班，車程45分)', fare: '', note: '前晚用台鐵e訂通確認確切車次', remindBefore: 20, done: false },
                 { id: 's2_2', time: '08:25', type: 'spot', title: '山佳百年日式木造老車站', transport: '步行', trainNo: '', fare: '', note: '車站旁先欣賞保存完整的百年木造老車站建築', remindBefore: 0, done: false },
@@ -192,6 +434,7 @@ function getSpring2027Preset() {
             routeInfo: 'O型環走約 2.5 小時 · 4.7 km · 海拔 243m',
             transportSummary: '汐止站↔鶯歌站區間車(車程約50分)，TPASS 適用',
             notes: '大年初一走春首選！結合祈福、巨岩觀景、稜線健行與古隧道探索，坡度親民且步道指標清楚。',
+            party: { ...defaultParty },
             stops: [
                 { id: 's3_1', time: '08:00', type: 'transport', title: '汐止站 → 鶯歌站', transport: '台鐵區間車', trainNo: '往中壢/新竹 08:00~08:30 (約15~20分一班，車程50分)', fare: '', note: '', remindBefore: 20, done: false },
                 { id: 's3_2', time: '09:00', type: 'trailhead', title: '宏德宮（孫臏廟）登山口', transport: '步行', trainNo: '', fare: '', note: '鶯歌站北出口步行約 10 分鐘抵達起登', remindBefore: 0, done: false },
@@ -209,6 +452,7 @@ function getSpring2027Preset() {
             routeInfo: '環狀約 2~2.5 小時 · 4.5 km · 海拔 381m',
             transportSummary: '汐止站↔四腳亭站(須搭停小站區間車，車程22分，班距30~40分)',
             notes: '春節人潮最少、氣氛最靜謐的私房歷史低山！部分區間快不停四腳亭，下山前 15 分鐘務必先看準回程班次。',
+            party: { ...defaultParty },
             stops: [
                 { id: 's4_1', time: '07:50', type: 'transport', title: '汐止站 → 四腳亭站', transport: '台鐵區間車', trainNo: '往瑞芳/蘇澳/花蓮 07:50~08:25 (停靠小站，約30~40分一班，車程22分)', fare: '', note: '注意勿搭過站不停的區間快', remindBefore: 20, done: false },
                 { id: 's4_2', time: '08:40', type: 'trailhead', title: '粗坑口煤窯遺址步道', transport: '步行', trainNo: '', fare: '', note: '跨過基隆河畔經三榮/粗坑口煤窯遺址起登', remindBefore: 0, done: false },
@@ -226,6 +470,7 @@ function getSpring2027Preset() {
             routeInfo: '約 2~2.5 小時 · 4.0 km · 海拔 140m',
             transportSummary: '汐止→松山區間車(10分)；回程松山搭台鐵或後山埤轉南港',
             notes: '搭火車只要 10 分鐘、海拔僅 140m，卻坐擁台北市區數一數二震撼的 101 正面全景展望平台，CP 值極高。',
+            party: { ...defaultParty },
             stops: [
                 { id: 's5_1', time: '08:00', type: 'transport', title: '汐止站 → 松山站', transport: '台鐵區間車', trainNo: '往台北/樹林 08:00~08:30 (約10~15分一班，車程僅10分)', fare: '', note: '', remindBefore: 15, done: false },
                 { id: 's5_2', time: '08:25', type: 'trailhead', title: '松山慈惠堂旁登山口', transport: '步行', trainNo: '', fare: '', note: '松山站出站步行約 15 分鐘抵達', remindBefore: 0, done: false },
@@ -243,6 +488,7 @@ function getSpring2027Preset() {
             routeInfo: '越嶺約 3~3.5 小時 · 8.5 km · 海拔 420m',
             transportSummary: '汐止→三貂嶺(38分，須停小站) / 猴硐→汐止，TPASS 適用',
             notes: '7 天中自然景觀最富戲劇張力！若前日下大雨瀑布岩壁易濕滑，改走鋪裝步道或於合谷/枇杷洞瀑布折返；拉繩段建議戴薄手套。',
+            party: { ...defaultParty },
             stops: [
                 { id: 's6_1', time: '07:35', type: 'transport', title: '汐止站 → 三貂嶺站', transport: '台鐵區間車', trainNo: '往蘇澳/花蓮 07:35~08:10 (停三貂嶺，約40~60分一班，車程38分)', fare: '', note: '班距較長，務必準時搭車', remindBefore: 20, done: false },
                 { id: 's6_2', time: '08:30', type: 'trailhead', title: '三貂嶺站・碩仁國小舊址起登', transport: '步行', trainNo: '', fare: '', note: '全台唯一無公路抵達的秘境小站，沿鐵道旁小徑起登', remindBefore: 0, done: false },
@@ -260,6 +506,7 @@ function getSpring2027Preset() {
             routeInfo: '往返約 2.5~3 小時 · 6.5 km · 海拔 480m',
             transportSummary: '汐止→牡丹(45分，須停小站) / 搭1站至雙溪逛老街再返汐止',
             notes: '最貼近 Sarasa 風格的收心壓軸！前半段溪谷聚落似埼玉小川町，後半段草原稜線同時看山看海；高點風大務必帶防風外套。',
+            party: { ...defaultParty },
             stops: [
                 { id: 's7_1', time: '07:35', type: 'transport', title: '汐止站 → 牡丹站', transport: '台鐵區間車', trainNo: '往蘇澳/花蓮 07:35~08:10 (停牡丹，約40~60分一班，車程45分)', fare: '', note: '小站班距長，前晚確認確切時刻', remindBefore: 20, done: false },
                 { id: 's7_2', time: '08:35', type: 'trailhead', title: '牡丹溪谷鄉間小路', transport: '步行', trainNo: '', fare: '', note: '出站沿溪谷漫步暖身，感受田園里山散步氛圍', remindBefore: 0, done: false },
@@ -273,7 +520,6 @@ function getSpring2027Preset() {
     ];
 }
 
-// 內建單日輕裝隨身檢查清單（對應企劃手冊 5 大類）
 function getDefaultChecklist() {
     return [
         { id: 'c1', group: '1. 交通票卡與數位導航', text: 'TPASS 基北北桃都會通 / 悠遊卡（確認效期與餘額）', checked: false },
@@ -321,9 +567,7 @@ function injectPlanStyles() {
     style.id = 'tlPlanScopedStyles';
     style.textContent = `
       /* 上半部三卡滑動輪播 */
-      .tl-hero-wrap {
-        padding: 0.625rem 0.75rem 0.25rem;
-      }
+      .tl-hero-wrap { padding: 0.625rem 0.75rem 0.25rem; }
       .tl-hero-carousel {
         display: flex;
         overflow-x: auto;
@@ -348,505 +592,155 @@ function injectPlanStyles() {
         justify-content: space-between;
         min-height: 12.2rem;
       }
-      .tl-hero-head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 0.5rem;
-      }
-      .tl-hero-head h2 {
-        margin: 0;
-        font-size: 1.15rem;
-        font-weight: 800;
-        color: #0f172a;
-      }
-      .tl-hero-pill {
-        background: #f1f5f9;
-        color: #475569;
-        font-size: 0.78rem;
-        font-weight: 700;
-        padding: 0.2rem 0.65rem;
-        border-radius: 999px;
-      }
-      .tl-hero-sub {
-        font-size: 0.82rem;
-        color: #64748b;
-        margin: 0.2rem 0 0.5rem;
-      }
-      .tl-hero-row {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 0.75rem;
-        padding: 0.22rem 0;
-        font-size: 0.94rem;
-        color: #1e293b;
-      }
-      .tl-hero-row strong {
-        font-weight: 800;
-        color: #0f172a;
-        text-align: right;
-      }
+      .tl-hero-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+      .tl-hero-head h2 { margin: 0; font-size: 1.15rem; font-weight: 800; color: #0f172a; }
+      .tl-hero-pill { background: #f1f5f9; color: #475569; font-size: 0.78rem; font-weight: 700; padding: 0.2rem 0.65rem; border-radius: 999px; }
+      .tl-hero-sub { font-size: 0.82rem; color: #64748b; margin: 0.2rem 0 0.5rem; }
+      .tl-hero-row { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.22rem 0; font-size: 0.94rem; color: #1e293b; }
+      .tl-hero-row strong { font-weight: 800; color: #0f172a; text-align: right; }
       .tl-hero-row strong.accent-blue { color: #2563eb; }
       .tl-hero-row strong.accent-green { color: #15803d; }
       .tl-hero-row strong.accent-amber { color: #b45309; }
 
-      /* 第 2 張進度條卡片 */
-      .tl-bar-row {
-        display: grid;
-        grid-template-columns: 4.6rem 5.4rem 1fr;
-        align-items: center;
-        gap: 0.5rem;
-        padding: 0.35rem 0;
-        font-size: 0.9rem;
-      }
+      .tl-bar-row { display: grid; grid-template-columns: 4.6rem 5.4rem 1fr; align-items: center; gap: 0.5rem; padding: 0.35rem 0; font-size: 0.9rem; }
       .tl-bar-label { font-weight: 700; color: #1e293b; }
       .tl-bar-val { font-weight: 800; text-align: right; font-variant-numeric: tabular-nums; }
-      .tl-bar-track {
-        height: 0.65rem;
-        background: #e2e8f0;
-        border-radius: 999px;
-        overflow: hidden;
-      }
-      .tl-bar-fill {
-        height: 100%;
-        border-radius: 999px;
-        transition: width 0.25s ease;
-      }
+      .tl-bar-track { height: 0.65rem; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
+      .tl-bar-fill { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
       .tl-bar-fill.teal { background: linear-gradient(90deg, #10b981, #059669); }
       .tl-bar-fill.blue { background: linear-gradient(90deg, #3b82f6, #2563eb); }
       .tl-bar-fill.amber { background: linear-gradient(90deg, #f59e0b, #d97706); }
 
-      /* 第 3 張新增行程快捷卡 */
-      .tl-hero-add-card {
-        align-items: center;
-        justify-content: center;
-        text-align: center;
-        cursor: pointer;
-        gap: 0.45rem;
-      }
+      .tl-hero-add-card { align-items: center; justify-content: center; text-align: center; cursor: pointer; gap: 0.45rem; }
       .tl-hero-add-card:active { background: #f8fafc; }
-      .tl-dashed-plus {
-        width: 3.75rem;
-        height: 3.75rem;
-        border-radius: 0.95rem;
-        border: 2px dashed #6ee7b7;
-        background: #ecfdf5;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        position: relative;
-      }
-      .tl-dashed-plus-badge {
-        width: 1.65rem;
-        height: 1.65rem;
-        border-radius: 999px;
-        background: #10b981;
-        color: #fff;
-        font-size: 1.25rem;
-        font-weight: 800;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        line-height: 1;
-      }
+      .tl-dashed-plus { width: 3.75rem; height: 3.75rem; border-radius: 0.95rem; border: 2px dashed #6ee7b7; background: #ecfdf5; display: flex; align-items: center; justify-content: center; position: relative; }
+      .tl-dashed-plus-badge { width: 1.65rem; height: 1.65rem; border-radius: 999px; background: #10b981; color: #fff; font-size: 1.25rem; font-weight: 800; display: flex; align-items: center; justify-content: center; line-height: 1; }
+      .tl-hero-dots { display: flex; justify-content: center; align-items: center; gap: 0.45rem; padding: 0.45rem 0 0.25rem; }
+      .tl-hero-dot { width: 0.48rem; height: 0.48rem; border-radius: 999px; border: none; padding: 0; background: #94a3b8; cursor: pointer; transition: all 0.2s ease; }
+      .tl-hero-dot.active { background: #2563eb; transform: scale(1.15); }
 
-      /* 三個分頁圓點 */
-      .tl-hero-dots {
-        display: flex;
-        justify-content: center;
-        align-items: center;
-        gap: 0.45rem;
-        padding: 0.45rem 0 0.25rem;
-      }
-      .tl-hero-dot {
-        width: 0.48rem;
-        height: 0.48rem;
-        border-radius: 999px;
-        border: none;
-        padding: 0;
-        background: #94a3b8;
-        cursor: pointer;
-        transition: all 0.2s ease;
-      }
-      .tl-hero-dot.active {
-        background: #2563eb;
-        transform: scale(1.15);
-      }
+      .date-nav { padding: 0.45rem 0.625rem; gap: 0.35rem; }
+      .date-nav button { border-radius: 999px; padding: 0.35rem 0.75rem; font-weight: 700; }
+      .date-nav button.active { background: #ffffff; color: #2563eb; box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
 
-      /* 藍色膠囊導覽列 */
-      .date-nav {
-        padding: 0.45rem 0.625rem;
-        gap: 0.35rem;
-      }
-      .date-nav button {
-        border-radius: 999px;
-        padding: 0.35rem 0.75rem;
-        font-weight: 700;
-      }
-      .date-nav button.active {
-        background: #ffffff;
-        color: #2563eb;
-        box-shadow: 0 1px 3px rgba(0,0,0,0.12);
-      }
-
-      /* 單日標題右側色膠囊 */
-      .day-header {
-        flex-wrap: wrap;
-        gap: 0.35rem;
-      }
-      .tl-day-pills {
-        display: inline-flex;
-        flex-wrap: wrap;
-        justify-content: flex-end;
-        align-items: center;
-        gap: 0.3rem;
-      }
-      .tl-day-pill-green {
-        background: #dcfce7;
-        color: #15803d;
-        padding: 0.15rem 0.5rem;
-        border-radius: 999px;
-        font-size: 0.76rem;
-        font-weight: 800;
-      }
-      .tl-day-pill-blue {
-        background: #dbeafe;
-        color: #1d4ed8;
-        padding: 0.15rem 0.5rem;
-        border-radius: 999px;
-        font-size: 0.76rem;
-        font-weight: 800;
-      }
-      .tl-day-pill-amber {
-        background: #fef3c7;
-        color: #b45309;
-        padding: 0.15rem 0.5rem;
-        border-radius: 999px;
-        font-size: 0.76rem;
-        font-weight: 800;
-        font-variant-numeric: tabular-nums;
-      }
+      .day-header { flex-wrap: wrap; gap: 0.35rem; }
+      .tl-day-pills { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 0.3rem; }
+      .tl-day-pill-green { background: #dcfce7; color: #15803d; padding: 0.15rem 0.5rem; border-radius: 999px; font-size: 0.76rem; font-weight: 800; }
+      .tl-day-pill-blue { background: #dbeafe; color: #1d4ed8; padding: 0.15rem 0.5rem; border-radius: 999px; font-size: 0.76rem; font-weight: 800; }
+      .tl-day-pill-amber { background: #fef3c7; color: #b45309; padding: 0.15rem 0.5rem; border-radius: 999px; font-size: 0.76rem; font-weight: 800; font-variant-numeric: tabular-nums; }
 
       .storage-meter { flex-wrap: wrap; gap: 0.375rem; margin-top: 0.45rem; padding-top: 0.45rem; border-top: 1px solid #f1f5f9; }
       .cal-day { position: relative; }
-      .cal-day.has-plan::before {
-        content: '';
-        position: absolute;
-        top: 0.25rem;
-        right: 0.28rem;
-        width: 0.375rem;
-        height: 0.375rem;
-        border-radius: 999px;
-        background: #f97316;
-      }
-      .tl-next-banner {
-        display: none;
-        margin: 0.5rem 0.75rem 0;
-        padding: 0.625rem 0.875rem;
-        border-radius: 0.75rem;
-        background: linear-gradient(135deg, #ecfdf5, #f0fdf4);
-        border: 1px solid #86efac;
-        color: #14532d;
-        font-size: 0.875rem;
-        font-weight: 700;
-        align-items: center;
-        justify-content: space-between;
-        gap: 0.5rem;
-        cursor: pointer;
-      }
+      .cal-day.has-plan::before { content: ''; position: absolute; top: 0.25rem; right: 0.28rem; width: 0.375rem; height: 0.375rem; border-radius: 999px; background: #f97316; }
+      .tl-next-banner { display: none; margin: 0.5rem 0.75rem 0; padding: 0.625rem 0.875rem; border-radius: 0.75rem; background: linear-gradient(135deg, #ecfdf5, #f0fdf4); border: 1px solid #86efac; color: #14532d; font-size: 0.875rem; font-weight: 700; align-items: center; justify-content: space-between; gap: 0.5rem; cursor: pointer; }
       .tl-next-banner.show { display: flex; }
 
-      .tl-plan-card {
-        margin: 0.5rem 0.75rem 0.75rem;
-        background: #ffffff;
-        border: 1px solid #cbd5e1;
-        border-left: 4px solid #15803d;
-        border-radius: 0.875rem;
-        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
-        overflow: hidden;
-      }
-      .tl-plan-head {
-        padding: 0.75rem 0.875rem;
-        background: #f0fdf4;
-        cursor: pointer;
-        display: flex;
-        align-items: flex-start;
-        justify-content: space-between;
-        gap: 0.5rem;
-      }
+      .tl-plan-card { margin: 0.5rem 0.75rem 0.75rem; background: #ffffff; border: 1px solid #cbd5e1; border-left: 4px solid #15803d; border-radius: 0.875rem; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05); overflow: hidden; }
+      .tl-plan-head { padding: 0.75rem 0.875rem; background: #f0fdf4; cursor: pointer; display: flex; align-items: flex-start; justify-content: space-between; gap: 0.5rem; }
       .tl-plan-title { font-size: 0.96rem; font-weight: 800; color: #14532d; line-height: 1.35; }
       .tl-plan-sub { font-size: 0.8rem; color: #475569; margin-top: 0.25rem; line-height: 1.4; }
-      .tl-plan-badge {
-        flex-shrink: 0;
-        background: #dcfce7;
-        color: #166534;
-        font-size: 0.75rem;
-        font-weight: 700;
-        padding: 0.2rem 0.5rem;
-        border-radius: 999px;
-      }
+      .tl-plan-badge { flex-shrink: 0; background: #dcfce7; color: #166534; font-size: 0.75rem; font-weight: 700; padding: 0.2rem 0.5rem; border-radius: 999px; }
       .tl-plan-body { padding: 0.625rem 0.75rem 0.75rem; border-top: 1px solid #e2e8f0; }
       .tl-plan-card.collapsed .tl-plan-body { display: none; }
-      .tl-plan-actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.375rem;
-        margin-bottom: 0.55rem;
-      }
-      .tl-plan-btn {
-        border: 1px solid #cbd5e1;
-        background: #f8fafc;
-        color: #1e293b;
-        border-radius: 0.5rem;
-        padding: 0.35rem 0.6rem;
-        font-size: 0.8rem;
-        font-weight: 700;
-        cursor: pointer;
-      }
+      .tl-plan-actions { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-bottom: 0.55rem; }
+      .tl-plan-btn { border: 1px solid #cbd5e1; background: #f8fafc; color: #1e293b; border-radius: 0.5rem; padding: 0.35rem 0.6rem; font-size: 0.8rem; font-weight: 700; cursor: pointer; }
       .tl-plan-btn.primary { background: #15803d; border-color: #15803d; color: #fff; }
       .tl-plan-btn.blue { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
       .tl-plan-btn.amber { background: #fffbeb; border-color: #fde68a; color: #b45309; }
-      .tl-fare-bar {
-        background: #fff7ed;
-        border: 1px solid #fed7aa;
-        color: #9a3412;
-        border-radius: 0.5rem;
-        padding: 0.48rem 0.625rem;
-        font-size: 0.82rem;
-        font-weight: 700;
-        line-height: 1.45;
-        font-variant-numeric: tabular-nums;
-      }
-      .tl-plan-fare-summary {
-        margin-bottom: 0.55rem;
-      }
-      .tl-plan-note {
-        background: #fffbeb;
-        border: 1px solid #fde68a;
-        color: #78350f;
-        border-radius: 0.5rem;
-        padding: 0.5rem 0.625rem;
-        font-size: 0.82rem;
-        line-height: 1.45;
-        margin-bottom: 0.625rem;
-      }
+      .tl-fare-bar { background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412; border-radius: 0.5rem; padding: 0.52rem 0.65rem; font-size: 0.82rem; font-weight: 700; line-height: 1.48; font-variant-numeric: tabular-nums; }
+      .tl-plan-fare-summary { margin-bottom: 0.55rem; }
+      .tl-plan-note { background: #fffbeb; border: 1px solid #fde68a; color: #78350f; border-radius: 0.5rem; padding: 0.5rem 0.625rem; font-size: 0.82rem; line-height: 1.45; margin-bottom: 0.625rem; }
       .tl-stop-list { display: flex; flex-direction: column; gap: 0.5rem; }
-      .tl-stop-item {
-        display: flex;
-        align-items: flex-start;
-        gap: 0.5rem;
-        padding: 0.5rem;
-        border-radius: 0.625rem;
-        background: #f8fafc;
-        border: 1px solid #e2e8f0;
-      }
+      .tl-stop-item { display: flex; align-items: flex-start; gap: 0.5rem; padding: 0.5rem; border-radius: 0.625rem; background: #f8fafc; border: 1px solid #e2e8f0; }
       .tl-stop-item.is-done { background: #f0fdf4; border-color: #bbf7d0; }
-      .tl-stop-check {
-        flex-shrink: 0;
-        width: 1.5rem;
-        height: 1.5rem;
-        border-radius: 999px;
-        border: 2px solid #94a3b8;
-        background: #fff;
-        color: #fff;
-        font-size: 0.8rem;
-        font-weight: 800;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        cursor: pointer;
-        margin-top: 0.1rem;
-      }
+      .tl-stop-check { flex-shrink: 0; width: 1.5rem; height: 1.5rem; border-radius: 999px; border: 2px solid #94a3b8; background: #fff; color: #fff; font-size: 0.8rem; font-weight: 800; display: flex; align-items: center; justify-content: center; cursor: pointer; margin-top: 0.1rem; }
       .tl-stop-item.is-done .tl-stop-check { background: #16a34a; border-color: #16a34a; }
       .tl-stop-main { flex: 1; min-width: 0; }
       .tl-stop-top { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem; font-weight: 700; color: #0f172a; font-size: 0.9rem; }
       .tl-stop-time { color: #15803d; font-variant-numeric: tabular-nums; }
       .tl-stop-item.is-done .tl-stop-name { text-decoration: line-through; color: #64748b; }
-      .tl-stop-pill {
-        display: inline-block;
-        margin-top: 0.25rem;
-        padding: 0.15rem 0.45rem;
-        border-radius: 0.375rem;
-        background: #e0f2fe;
-        color: #0369a1;
-        font-size: 0.78rem;
-        font-weight: 600;
-        line-height: 1.35;
-      }
+      .tl-stop-pill { display: inline-block; margin-top: 0.25rem; padding: 0.15rem 0.45rem; border-radius: 0.375rem; background: #e0f2fe; color: #0369a1; font-size: 0.78rem; font-weight: 600; line-height: 1.35; }
       .tl-stop-note { font-size: 0.8rem; color: #475569; margin-top: 0.25rem; line-height: 1.4; }
       .tl-stop-tags { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.25rem; }
-      .tl-mini-tag { font-size: 0.72rem; padding: 0.1rem 0.4rem; border-radius: 999px; font-weight: 700; }
+      .tl-mini-tag { font-size: 0.72rem; padding: 0.1rem 0.42rem; border-radius: 999px; font-weight: 700; line-height: 1.35; }
       .tl-mini-tag.remind { background: #fef3c7; color: #92400e; }
       .tl-mini-tag.photo { background: #dbeafe; color: #1d4ed8; }
-      .tl-mini-tag.fare { background: #ffedd5; color: #c2410c; font-variant-numeric: tabular-nums; }
-      .tl-stop-cam {
-        flex-shrink: 0;
-        border: 1px solid #bfdbfe;
-        background: #eff6ff;
-        color: #1d4ed8;
-        border-radius: 0.5rem;
-        padding: 0.35rem 0.5rem;
-        font-size: 0.8rem;
+      .tl-mini-tag.fare-auto { background: #dcfce7; color: #166534; font-variant-numeric: tabular-nums; }
+      .tl-mini-tag.fare-manual { background: #ffedd5; color: #c2410c; font-variant-numeric: tabular-nums; }
+      .tl-stop-cam { flex-shrink: 0; border: 1px solid #bfdbfe; background: #eff6ff; color: #1d4ed8; border-radius: 0.5rem; padding: 0.35rem 0.5rem; font-size: 0.8rem; font-weight: 700; cursor: pointer; }
+
+      /* 單站試算提示列 */
+      .tl-fare-hint {
+        margin-top: 0.35rem;
+        padding: 0.38rem 0.55rem;
+        border-radius: 0.45rem;
+        font-size: 0.78rem;
+        line-height: 1.4;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.35rem;
+      }
+      .tl-fare-hint.auto { background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; }
+      .tl-fare-hint.manual { background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412; }
+      .tl-fare-hint.missing { background: #f1f5f9; border: 1px solid #cbd5e1; color: #475569; }
+      .tl-fare-hint.none { display: none; }
+      .tl-fare-hint-btn {
+        border: 1px solid currentColor;
+        background: #fff;
+        color: inherit;
+        border-radius: 999px;
+        padding: 0.12rem 0.48rem;
+        font-size: 0.73rem;
         font-weight: 700;
         cursor: pointer;
       }
 
-      /* 多張照片網格與單張刪除按鈕 */
-      .tl-photo-head {
+      /* 同行票種卡片 */
+      .tl-party-box {
+        background: #f0fdf4;
+        border: 1px solid #bbf7d0;
+        border-radius: 0.75rem;
+        padding: 0.75rem;
         display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 0.5rem;
-        margin-bottom: 0.5rem;
-      }
-      .tl-photo-grid {
-        display: grid;
-        grid-template-columns: repeat(2, 1fr);
+        flex-direction: column;
         gap: 0.55rem;
       }
-      .tl-photo-card {
-        position: relative;
-        border-radius: 0.65rem;
-        overflow: hidden;
-        border: 1px solid #cbd5e1;
-        background: #f8fafc;
-        aspect-ratio: 4 / 3;
+      .tl-party-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 0.45rem;
       }
-      .tl-photo-card img {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-        display: block;
-        cursor: zoom-in;
-      }
-      .tl-photo-del {
-        position: absolute;
-        top: 0.35rem;
-        right: 0.35rem;
-        width: 1.75rem;
-        height: 1.75rem;
-        border-radius: 999px;
-        border: 1.5px solid rgba(255, 255, 255, 0.9);
-        background: rgba(220, 38, 38, 0.92);
-        color: #fff;
-        font-size: 0.85rem;
-        font-weight: 800;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        cursor: pointer;
-        box-shadow: 0 2px 5px rgba(0, 0, 0, 0.25);
-      }
-      .tl-photo-idx {
-        position: absolute;
-        left: 0.35rem;
-        bottom: 0.35rem;
-        background: rgba(15, 23, 42, 0.68);
-        color: #fff;
-        font-size: 0.72rem;
-        font-weight: 700;
-        padding: 0.1rem 0.42rem;
-        border-radius: 999px;
-      }
-      .tl-thumb-wrap {
-        position: relative;
-        flex-shrink: 0;
-      }
-      .tl-thumb-badge {
-        position: absolute;
-        right: 0.2rem;
-        bottom: 0.2rem;
-        background: rgba(15, 23, 42, 0.8);
-        color: #fff;
-        font-size: 0.68rem;
-        font-weight: 800;
-        padding: 0.08rem 0.35rem;
-        border-radius: 999px;
-        line-height: 1.2;
-      }
+      .tl-party-grid .tl-field label { font-size: 0.78rem; }
+      .tl-party-grid .tl-field input { text-align: center; padding: 0.48rem 0.35rem; }
 
-      /* 全螢幕看圖燈箱 */
-      .tl-viewer-modal {
-        position: fixed;
-        inset: 0;
-        background: rgba(0, 0, 0, 0.88);
-        display: none;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        z-index: 1300;
-        padding: 1rem;
-      }
+      /* 多張照片網格與單張刪除按鈕 */
+      .tl-photo-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.5rem; }
+      .tl-photo-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.55rem; }
+      .tl-photo-card { position: relative; border-radius: 0.65rem; overflow: hidden; border: 1px solid #cbd5e1; background: #f8fafc; aspect-ratio: 4 / 3; }
+      .tl-photo-card img { width: 100%; height: 100%; object-fit: cover; display: block; cursor: zoom-in; }
+      .tl-photo-del { position: absolute; top: 0.35rem; right: 0.35rem; width: 1.75rem; height: 1.75rem; border-radius: 999px; border: 1.5px solid rgba(255, 255, 255, 0.9); background: rgba(220, 38, 38, 0.92); color: #fff; font-size: 0.85rem; font-weight: 800; display: flex; align-items: center; justify-content: center; cursor: pointer; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.25); }
+      .tl-photo-idx { position: absolute; left: 0.35rem; bottom: 0.35rem; background: rgba(15, 23, 42, 0.68); color: #fff; font-size: 0.72rem; font-weight: 700; padding: 0.1rem 0.42rem; border-radius: 999px; }
+      .tl-thumb-wrap { position: relative; flex-shrink: 0; }
+      .tl-thumb-badge { position: absolute; right: 0.2rem; bottom: 0.2rem; background: rgba(15, 23, 42, 0.8); color: #fff; font-size: 0.68rem; font-weight: 800; padding: 0.08rem 0.35rem; border-radius: 999px; line-height: 1.2; }
+
+      .tl-viewer-modal { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.88); display: none; flex-direction: column; align-items: center; justify-content: center; z-index: 1300; padding: 1rem; }
       .tl-viewer-modal.open { display: flex; }
-      .tl-viewer-modal img {
-        max-width: 100%;
-        max-height: 82vh;
-        border-radius: 0.5rem;
-        object-fit: contain;
-      }
+      .tl-viewer-modal img { max-width: 100%; max-height: 82vh; border-radius: 0.5rem; object-fit: contain; }
 
-      /* 行程管理頁 & 編輯頁 */
       .tl-plan-wrap { padding: 0.875rem; padding-bottom: 5rem; display: flex; flex-direction: column; gap: 0.75rem; }
       .tl-plan-toolbar { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
-      .tl-plan-bigbtn {
-        border: 1px solid #cbd5e1;
-        background: #ffffff;
-        color: #0f172a;
-        border-radius: 0.75rem;
-        padding: 0.75rem 0.625rem;
-        font-size: 0.9rem;
-        font-weight: 700;
-        cursor: pointer;
-        text-align: center;
-      }
+      .tl-plan-bigbtn { border: 1px solid #cbd5e1; background: #ffffff; color: #0f172a; border-radius: 0.75rem; padding: 0.75rem 0.625rem; font-size: 0.9rem; font-weight: 700; cursor: pointer; text-align: center; }
       .tl-plan-bigbtn.green { background: #15803d; border-color: #15803d; color: #fff; }
       .tl-plan-bigbtn.soft-green { background: #ecfdf5; border-color: #86efac; color: #166534; }
-      .tl-notify-card {
-        background: #f8fafc;
-        border: 1px solid #e2e8f0;
-        border-radius: 0.75rem;
-        padding: 0.65rem 0.85rem;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 0.75rem;
-        font-size: 0.85rem;
-        color: #334155;
-      }
-      .tl-plan-list-item {
-        background: #fff;
-        border: 1px solid #e2e8f0;
-        border-left: 4px solid #15803d;
-        border-radius: 0.75rem;
-        padding: 0.75rem;
-      }
+      .tl-notify-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 0.75rem; padding: 0.65rem 0.85rem; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; font-size: 0.85rem; color: #334155; }
+      .tl-plan-list-item { background: #fff; border: 1px solid #e2e8f0; border-left: 4px solid #15803d; border-radius: 0.75rem; padding: 0.75rem; }
       .tl-plan-list-date { font-size: 0.82rem; font-weight: 800; color: #15803d; margin-bottom: 0.2rem; }
       .tl-tpl-bar { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-      .tl-edit-section {
-        background: #fff;
-        border: 1px solid #e2e8f0;
-        border-radius: 0.75rem;
-        padding: 0.75rem;
-        display: flex;
-        flex-direction: column;
-        gap: 0.625rem;
-        overflow: hidden;
-      }
-      .tl-field {
-        display: block;
-        width: 100%;
-        max-width: 100%;
-        min-width: 0;
-        overflow: hidden;
-      }
-      .tl-field label {
-        display: block;
-        font-size: 0.82rem;
-        font-weight: 700;
-        color: #334155;
-        margin-bottom: 0.25rem;
-      }
+      .tl-edit-section { background: #fff; border: 1px solid #e2e8f0; border-radius: 0.75rem; padding: 0.75rem; display: flex; flex-direction: column; gap: 0.625rem; overflow: hidden; }
+      .tl-field { display: block; width: 100%; max-width: 100%; min-width: 0; overflow: hidden; }
+      .tl-field label { display: block; font-size: 0.82rem; font-weight: 700; color: #334155; margin-bottom: 0.25rem; }
       .tl-field input, .tl-field select, .tl-field textarea {
         width: 100%;
         min-width: 0;
@@ -879,95 +773,58 @@ function injectPlanStyles() {
         text-align: left;
       }
       .tl-field textarea { min-height: 5.5rem; line-height: 1.5; resize: vertical; }
-      .tl-stop-editor {
-        background: #f8fafc;
-        border: 1px solid #cbd5e1;
-        border-radius: 0.75rem;
-        padding: 0.7rem;
-        display: flex;
-        flex-direction: column;
-        gap: 0.55rem;
-        overflow: hidden;
-      }
-      .tl-stop-editor-row {
-        display: flex;
-        flex-direction: column;
-        gap: 0.55rem;
-      }
+      .tl-stop-editor { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 0.75rem; padding: 0.7rem; display: flex; flex-direction: column; gap: 0.55rem; overflow: hidden; }
+      .tl-stop-editor-row { display: flex; flex-direction: column; gap: 0.55rem; }
       .tl-chip-row { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.3rem; }
-      .tl-chip {
-        border: 1px solid #cbd5e1;
-        background: #fff;
-        color: #334155;
-        border-radius: 999px;
-        padding: 0.2rem 0.55rem;
-        font-size: 0.75rem;
-        cursor: pointer;
-      }
-      .tl-stop-editor-foot {
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: space-between;
-        align-items: center;
-        gap: 0.35rem;
-        padding-top: 0.35rem;
-        border-top: 1px dashed #cbd5e1;
-      }
+      .tl-chip { border: 1px solid #cbd5e1; background: #fff; color: #334155; border-radius: 999px; padding: 0.2rem 0.55rem; font-size: 0.75rem; cursor: pointer; }
+      .tl-chip:active { background: #e2e8f0; }
+      .tl-stop-editor-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.35rem; padding-top: 0.35rem; border-top: 1px dashed #cbd5e1; }
 
-      /* 裝備檢查清單 Modal */
-      .tl-chk-modal {
-        position: fixed;
-        inset: 0;
-        background: rgba(15, 23, 42, 0.55);
-        display: none;
-        align-items: flex-end;
-        justify-content: center;
-        z-index: 1200;
-      }
+      /* 裝備清單與票價表共用 Bottom Sheet */
+      .tl-chk-modal { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55); display: none; align-items: flex-end; justify-content: center; z-index: 1200; }
       .tl-chk-modal.open { display: flex; }
-      .tl-chk-sheet {
-        background: #fff;
-        width: 100%;
-        max-width: 540px;
-        max-height: 85vh;
-        border-radius: 1.125rem 1.125rem 0 0;
-        display: flex;
-        flex-direction: column;
-        overflow: hidden;
-      }
-      .tl-chk-head {
-        padding: 0.875rem 1rem;
-        border-bottom: 1px solid #e2e8f0;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        background: #f0fdf4;
-      }
+      .tl-chk-sheet { background: #fff; width: 100%; max-width: 560px; max-height: 88vh; border-radius: 1.125rem 1.125rem 0 0; display: flex; flex-direction: column; overflow: hidden; }
+      .tl-chk-head { padding: 0.875rem 1rem; border-bottom: 1px solid #e2e8f0; display: flex; align-items: center; justify-content: space-between; background: #f0fdf4; gap: 0.5rem; }
       .tl-chk-body { padding: 0.75rem 1rem; overflow-y: auto; flex: 1; }
       .tl-chk-group { font-size: 0.86rem; font-weight: 800; color: #166534; margin: 0.75rem 0 0.35rem; }
-      .tl-chk-item {
-        display: flex;
-        align-items: flex-start;
-        gap: 0.55rem;
-        padding: 0.45rem 0;
-        border-bottom: 1px solid #f1f5f9;
-        font-size: 0.9rem;
-        cursor: pointer;
-      }
+      .tl-chk-item { display: flex; align-items: flex-start; gap: 0.55rem; padding: 0.45rem 0; border-bottom: 1px solid #f1f5f9; font-size: 0.9rem; cursor: pointer; }
       .tl-chk-item input { width: 1.15rem; height: 1.15rem; margin-top: 0.1rem; accent-color: #15803d; }
       .tl-chk-item.checked span { text-decoration: line-through; color: #94a3b8; }
-      .tl-chk-foot {
-        padding: 0.75rem 1rem;
-        border-top: 1px solid #e2e8f0;
-        display: flex;
-        gap: 0.5rem;
+      .tl-chk-foot { padding: 0.75rem 1rem; border-top: 1px solid #e2e8f0; display: flex; flex-wrap: wrap; gap: 0.45rem; background: #f8fafc; }
+
+      /* 票價表編輯列 */
+      .tl-ft-row {
         background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 0.65rem;
+        padding: 0.6rem;
+        margin-bottom: 0.55rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.45rem;
       }
+      .tl-ft-row.is-focus { border-color: #2563eb; background: #eff6ff; box-shadow: 0 0 0 2px rgba(37,99,235,0.15); }
+      .tl-ft-row-head { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; font-size: 0.9rem; font-weight: 800; color: #0f172a; }
+      .tl-ft-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 0.45rem; }
+      .tl-ft-inputs input {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 0.42rem 0.5rem;
+        border: 1px solid #cbd5e1;
+        border-radius: 0.45rem;
+        font-size: 0.9rem;
+        background: #fff;
+      }
+      .tl-ft-label { display: block; font-size: 0.74rem; color: #475569; font-weight: 700; margin-bottom: 0.2rem; }
+      .tl-ft-foot { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; font-size: 0.8rem; color: #334155; }
+      .tl-ft-badge { font-size: 0.7rem; background: #dbeafe; color: #1d4ed8; padding: 0.08rem 0.4rem; border-radius: 999px; font-weight: 700; }
     `;
     document.head.appendChild(style);
 }
 
 function buildShareText(plan) {
+    const fareTable = getMergedFareTable();
+    const party = normalizeParty(plan.party || loadDefaultParty());
     const fareSum = calcPlanFare(plan);
     const lines = [
         `📅 【${formatDayHeader(plan.date)} 行程報備】`,
@@ -975,16 +832,19 @@ function buildShareText(plan) {
     ];
     if (plan.routeInfo) lines.push(`📏 路線：${plan.routeInfo}`);
     if (plan.transportSummary) lines.push(`🚆 交通：${plan.transportSummary}`);
+    lines.push(`👥 同行：${formatPartyLabel(party)}`);
     if (fareSum.hasAny) {
         lines.push(`💰 預估費用：車資 ${formatMoney(fareSum.transport)}｜其他 ${formatMoney(fareSum.other)}｜合計 ${formatMoney(fareSum.total)}`);
     }
     lines.push('');
     (plan.stops || []).forEach((s) => {
         const meta = getStopMeta(s.type);
-        const fVal = parseFareValue(s.fare);
-        const fareText = fVal !== '' ? ` · ${isTransportStop(s.type) ? '車資' : '費用'} ${formatMoney(fVal)}` : '';
+        const fRes = computeStopFare(s, fareTable, party);
         const tr = [s.transport, s.trainNo].filter(Boolean).join(' · ');
-        const detail = [tr, fareText.replace(/^ · /, '')].filter(Boolean).join(' · ');
+        const fLabel = fRes.amount !== null
+            ? `${isTransportStop(s.type) ? '車資' : '費用'} ${formatMoney(fRes.amount)}${fRes.source === 'auto' ? '(試算)' : ''}`
+            : '';
+        const detail = [tr, fLabel].filter(Boolean).join(' · ');
         lines.push(`${s.time || '--:--'} ${meta.icon} ${s.title}${detail ? `（${detail}）` : ''}`);
         if (s.note) lines.push(`   ↳ ${s.note}`);
     });
@@ -1029,6 +889,8 @@ function exportPlanToICS(plan) {
         return;
     }
 
+    const fareTable = getMergedFareTable();
+    const party = normalizeParty(plan.party || loadDefaultParty());
     const nowStamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
     const lines = [
         'BEGIN:VCALENDAR',
@@ -1045,11 +907,11 @@ function exportPlanToICS(plan) {
         const endHH = pad(Math.floor(endMin / 60));
         const endMM = pad(endMin % 60);
         const meta = getStopMeta(s.type);
-        const fVal = parseFareValue(s.fare);
+        const fRes = computeStopFare(s, fareTable, party);
         const descParts = [
             plan.title ? `行程：${plan.title}` : '',
             s.transport || s.trainNo ? `交通：${[s.transport, s.trainNo].filter(Boolean).join(' ')}` : '',
-            fVal !== '' ? `${isTransportStop(s.type) ? '車資' : '費用'}：${formatMoney(fVal)}` : '',
+            fRes.amount !== null ? `${isTransportStop(s.type) ? '車資' : '費用'}：${formatMoney(fRes.amount)}${fRes.detail ? `（${fRes.detail}）` : ''}` : '',
             s.note ? `備註：${s.note}` : ''
         ].filter(Boolean);
 
@@ -1250,7 +1112,7 @@ export async function mount(container, { openModuleSwitcher }) {
               <div class="tl-dashed-plus-badge">＋</div>
             </div>
             <div style="font-size:1.08rem;font-weight:800;color:#0f172a;">新增行程預定</div>
-            <div style="font-size:0.84rem;color:#64748b;">規劃出旅地點、交通班次與車資費用</div>
+            <div style="font-size:0.84rem;color:#64748b;">規劃出旅地點、交通班次與多條件車資試算</div>
           </div>
         </div>
 
@@ -1297,6 +1159,7 @@ export async function mount(container, { openModuleSwitcher }) {
           <button type="button" class="tl-plan-bigbtn" id="tlPlanImportBtn">📥 匯入 JSON 行程</button>
           <button type="button" class="tl-plan-bigbtn" id="tlPlanExportBtn">📤 匯出全部行程</button>
         </div>
+        <button type="button" class="tl-plan-bigbtn" id="tlPlanFareTableBtn" style="background:#eff6ff;border-color:#bfdbfe;color:#1d4ed8;">🎫 管理台鐵票價表（TPASS 適用／全票／半票）</button>
         <input type="file" id="tlPlanFileInput" accept="application/json,.json" style="display:none;" />
 
         <div class="tl-notify-card">
@@ -1346,11 +1209,48 @@ export async function mount(container, { openModuleSwitcher }) {
           </div>
         </div>
 
-        <div style="display:flex;align-items:center;justify-content:space-between;padding:0 0.25rem;">
-          <strong style="font-size:0.95rem;color:#0f172a;">📍 細緻時間軸節點（含各站車資／費用）</strong>
+        <!-- 同行票種與 TPASS 計價設定 -->
+        <div class="tl-party-box">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;">
+            <strong style="font-size:0.9rem;color:#14532d;">👥 同行人數與票種計價</strong>
+            <button type="button" class="tl-plan-btn blue" id="tlPE_OpenFareModal">🎫 編輯票價表</button>
+          </div>
+          <div class="tl-field">
+            <label for="tlPE_TpassMode">TPASS 計價模式</label>
+            <select id="tlPE_TpassMode">
+              <option value="payg">一般刷卡／TPASS 2.0+ 常客優惠（先計單程票價）</option>
+              <option value="monthly">TPASS 月票（適用區間單程計 $0）</option>
+            </select>
+          </div>
+          <div class="tl-party-grid">
+            <div class="tl-field">
+              <label for="tlPE_TpassCount">TPASS 人數</label>
+              <input type="number" min="0" step="1" inputmode="numeric" id="tlPE_TpassCount" />
+            </div>
+            <div class="tl-field">
+              <label for="tlPE_AdultCount">全票人數</label>
+              <input type="number" min="0" step="1" inputmode="numeric" id="tlPE_AdultCount" />
+            </div>
+            <div class="tl-field">
+              <label for="tlPE_HalfCount">半票人數</label>
+              <input type="number" min="0" step="1" inputmode="numeric" id="tlPE_HalfCount" />
+            </div>
+          </div>
+          <div class="tl-chip-row" style="margin-top:0;">
+            <button type="button" class="tl-chip party-preset" data-mode="monthly" data-tp="1" data-ad="0" data-hf="0">1人(TPASS月票)</button>
+            <button type="button" class="tl-chip party-preset" data-mode="payg" data-tp="0" data-ad="1" data-hf="0">1人(全票)</button>
+            <button type="button" class="tl-chip party-preset" data-mode="monthly" data-tp="1" data-ad="1" data-hf="0">2人(1月票+1全票)</button>
+            <button type="button" class="tl-chip party-preset" data-mode="payg" data-tp="0" data-ad="2" data-hf="0">2人(全票)</button>
+            <button type="button" class="tl-chip" id="tlPE_SaveDefaultParty" style="color:#15803d;border-color:#86efac;">★ 設為預設同行</button>
+          </div>
+          <div id="tlPE_PartyHint" style="font-size:0.78rem;color:#166534;line-height:1.4;"></div>
         </div>
 
-        <div id="tlPE_FareSummary" class="tl-fare-bar">💰 當日車資／費用：尚未填寫（於下方各站輸入金額即自動加總）</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:0 0.25rem;">
+          <strong style="font-size:0.95rem;color:#0f172a;">📍 細緻時間軸節點（留白自動查表，輸入則手動覆寫）</strong>
+        </div>
+
+        <div id="tlPE_FareSummary" class="tl-fare-bar">💰 當日車資／費用：尚未填寫</div>
 
         <div id="tlPE_StopsList" style="display:flex;flex-direction:column;gap:0.65rem;"></div>
 
@@ -1360,6 +1260,31 @@ export async function mount(container, { openModuleSwitcher }) {
         </div>
       </div>
     </section>
+
+    <!-- 票價表管理 Modal -->
+    <div id="tlFareModal" class="tl-chk-modal">
+      <div class="tl-chk-sheet">
+        <div class="tl-chk-head" style="background:#eff6ff;">
+          <div style="min-width:0;">
+            <strong style="font-size:1rem;color:#1e3a8a;">🎫 台鐵區間票價表（雙向共用）</strong>
+            <div id="tlFareStatus" style="font-size:0.76rem;color:#334155;margin-top:0.15rem;line-height:1.35;"></div>
+          </div>
+          <button type="button" id="tlCloseFareModal" style="flex-shrink:0;border:none;background:#fff;border-radius:999px;width:2rem;height:2rem;font-size:1rem;cursor:pointer;">✕</button>
+        </div>
+        <div class="tl-chk-body">
+          <div style="font-size:0.78rem;color:#475569;margin-bottom:0.6rem;line-height:1.45;">
+            請依台鐵 e 訂通或官方公告填入單程票價。半票留白時會暫以全票 5 折四捨五入估算；按「儲存並套用」會保存在此裝置並立即重算，也可「匯出 JSON」存回 <code>data/tra-fares.json</code>。
+          </div>
+          <div id="tlFareList"></div>
+        </div>
+        <div class="tl-chk-foot">
+          <button type="button" class="tl-plan-btn" id="tlFareAddRoute">＋ 新增區間</button>
+          <button type="button" class="tl-plan-btn" id="tlFareExportJson">📤 匯出 JSON</button>
+          <button type="button" class="tl-plan-btn amber" id="tlFareReloadJson">🔄 重讀檔案</button>
+          <button type="button" class="tl-plan-btn primary" id="tlFareSaveBtn" style="margin-left:auto;">儲存並套用</button>
+        </div>
+      </div>
+    </div>
 
     <div id="tlCalModal" class="cal-modal">
       <div class="cal-card">
@@ -1510,7 +1435,9 @@ export async function mount(container, { openModuleSwitcher }) {
     let expandedPlanDates = new Set();
     let editingPlanId = null;
     let editingPlanReturnView = 'tlListView';
+    let draftParty = loadDefaultParty();
     let draftStops = [];
+    let draftFareEntries = {};
     let notifiedStopKeys = new Set();
 
     // 上半部三卡滑動同步圓點
@@ -1582,15 +1509,188 @@ export async function mount(container, { openModuleSwitcher }) {
         $('tlAll').classList.toggle('active', filterMode === 'month');
     }
 
+    // ===== 編輯頁：同行票種與單站試算即時更新 =====
+    function syncPartyInputsFromDraft() {
+        const p = normalizeParty(draftParty);
+        $('tlPE_TpassMode').value = p.tpassMode;
+        $('tlPE_TpassCount').value = String(p.tpassCount);
+        $('tlPE_AdultCount').value = String(p.adultCount);
+        $('tlPE_HalfCount').value = String(p.halfCount);
+        updatePartyHint();
+    }
+
+    function updatePartyHint() {
+        const p = normalizeParty(draftParty);
+        const hintEl = $('tlPE_PartyHint');
+        if (!hintEl) return;
+        const sum = p.tpassCount + p.adultCount + p.halfCount;
+        if (sum === 0) {
+            hintEl.textContent = '⚠️ 目前同行總人數為 0，自動試算金額會計為 $0。';
+        } else if (p.tpassMode === 'monthly' && p.tpassCount === 0) {
+            hintEl.textContent = '💡 目前選「月票」，但「TPASS 人數」為 0；持月票者請填入 TPASS 人數。';
+        } else if (p.tpassMode === 'monthly') {
+            hintEl.textContent = `目前設定：${formatPartyLabel(p)}（非月票範圍區間會自動改按全票試算）。`;
+        } else {
+            hintEl.textContent = `目前設定：${formatPartyLabel(p)}（TPASS 2.0+ 常客優惠屬事後回饋，單程仍先計票價）。`;
+        }
+    }
+
+    function updateStopFareHint(card, s) {
+        const hintEl = card.querySelector('.pe-fare-hint');
+        if (!hintEl) return;
+        const fareTable = getMergedFareTable();
+        const res = computeStopFare(s, fareTable, draftParty);
+
+        hintEl.className = `tl-fare-hint ${res.source}`;
+        if (res.source === 'none') {
+            hintEl.innerHTML = '';
+            return;
+        }
+        if (res.source === 'manual') {
+            hintEl.innerHTML = `
+              <span>🟠 ${escapeHtml(res.detail)}（蓋過自動試算）</span>
+              <button type="button" class="tl-fare-hint-btn pe-reset-auto">恢復自動試算</button>
+            `;
+            hintEl.querySelector('.pe-reset-auto').addEventListener('click', () => {
+                s.fare = '';
+                const fIn = card.querySelector('.pe-fare');
+                if (fIn) fIn.value = '';
+                updateStopFareHint(card, s);
+                updateDraftFareSummary();
+            });
+            return;
+        }
+        if (res.source === 'auto') {
+            hintEl.innerHTML = `<span>🟢 自動試算：<strong>${formatMoney(res.amount)}</strong>（${escapeHtml(res.detail)}）</span>`;
+            return;
+        }
+        // missing
+        if (res.routeKey) {
+            hintEl.innerHTML = `
+              <span>⚪ ${escapeHtml(res.detail)}</span>
+              <button type="button" class="tl-fare-hint-btn pe-open-route">填入票價表</button>
+            `;
+            hintEl.querySelector('.pe-open-route').addEventListener('click', () => {
+                openFareModal(res.routeKey);
+            });
+        } else {
+            hintEl.innerHTML = `<span>⚪ ${escapeHtml(res.detail)}</span>`;
+        }
+    }
+
+    function updateAllStopFareHints() {
+        const cards = container.querySelectorAll('#tlPE_StopsList .tl-stop-editor');
+        cards.forEach((card, idx) => {
+            if (draftStops[idx]) updateStopFareHint(card, draftStops[idx]);
+        });
+        updateDraftFareSummary();
+    }
+
     function updateDraftFareSummary() {
         const box = $('tlPE_FareSummary');
         if (!box) return;
-        const f = calcStopsFare(draftStops);
-        if (!f.hasAny) {
-            box.textContent = '💰 當日車資／費用：尚未填寫（於下方各站輸入金額即自動加總）';
-        } else {
-            box.textContent = `💰 即時小計｜車資 ${formatMoney(f.transport)} · 其他費用 ${formatMoney(f.other)} · 合計 ${formatMoney(f.total)}`;
+        const f = calcStopsFare(draftStops, draftParty);
+        if (!f.hasAny && f.missingCount === 0) {
+            box.textContent = '💰 當日車資／費用：尚未填入金額或可試算站點';
+            return;
         }
+        const missNote = f.missingCount > 0 ? ` ｜ 待填票價表 ${f.missingCount} 站` : '';
+        const modeNote = `（自動 ${f.autoCount} 站 / 手動 ${f.manualCount} 站）`;
+        box.textContent = `💰 即時合計｜車資 ${formatMoney(f.transport)} · 其他費用 ${formatMoney(f.other)} · 合計 ${formatMoney(f.total)} ${modeNote}${missNote}`;
+    }
+
+    // ===== 票價表編輯 Modal =====
+    function renderFareModalList(focusKey = '') {
+        const overrides = loadFareOverrides();
+        const ovCount = Object.keys(overrides).length;
+        $('tlFareStatus').textContent = `${fareSourceLabel}${ovCount ? ` · 本機已調整 ${ovCount} 筆` : ''}`;
+
+        const listEl = $('tlFareList');
+        const keys = Object.keys(draftFareEntries).sort((a, b) => a.localeCompare(b, 'zh-Hant'));
+        listEl.innerHTML = '';
+
+        if (!keys.length) {
+            listEl.innerHTML = '<div style="text-align:center;color:#64748b;padding:1.25rem 0;">目前沒有區間，請點下方「＋ 新增區間」。</div>';
+            return;
+        }
+
+        let focusEl = null;
+        keys.forEach((key) => {
+            const entry = draftFareEntries[key];
+            const row = document.createElement('div');
+            row.className = `tl-ft-row${key === focusKey ? ' is-focus' : ''}`;
+            const adultVal = entry.adult === null || entry.adult === undefined ? '' : String(entry.adult);
+            const halfVal = entry.half === null || entry.half === undefined ? '' : String(entry.half);
+            const badge = entry._isOverride ? '<span class="tl-ft-badge">本機已修改</span>' : '';
+
+            row.innerHTML = `
+              <div class="tl-ft-row-head">
+                <span>🚆 ${escapeHtml(key)} ${badge}</span>
+                <button type="button" class="tl-plan-btn ft-del" style="padding:0.15rem 0.45rem;font-size:0.75rem;color:#dc2626;border-color:#fecaca;background:#fef2f2;">移除</button>
+              </div>
+              <div class="tl-ft-inputs">
+                <div>
+                  <span class="tl-ft-label">單程全票（元）</span>
+                  <input type="number" min="0" step="1" inputmode="numeric" class="ft-adult" value="${escapeHtml(adultVal)}" placeholder="輸入全票" />
+                </div>
+                <div>
+                  <span class="tl-ft-label">單程半票（元，留白=5折估）</span>
+                  <input type="number" min="0" step="1" inputmode="numeric" class="ft-half" value="${escapeHtml(halfVal)}" placeholder="留白=5折估" />
+                </div>
+              </div>
+              <div class="tl-ft-foot">
+                <label style="display:flex;align-items:center;gap:0.35rem;cursor:pointer;">
+                  <input type="checkbox" class="ft-tpass" ${entry.tpassEligible ? 'checked' : ''} style="width:1rem;height:1rem;accent-color:#15803d;" />
+                  <span>適用 TPASS 月票區間</span>
+                </label>
+              </div>
+            `;
+
+            row.querySelector('.ft-adult').addEventListener('input', (e) => {
+                entry.adult = normalizeNullableNum(e.target.value);
+                entry._isOverride = true;
+            });
+            row.querySelector('.ft-half').addEventListener('input', (e) => {
+                entry.half = normalizeNullableNum(e.target.value);
+                entry._isOverride = true;
+            });
+            row.querySelector('.ft-tpass').addEventListener('change', (e) => {
+                entry.tpassEligible = e.target.checked;
+                entry._isOverride = true;
+            });
+            row.querySelector('.ft-del').addEventListener('click', () => {
+                if (confirm(`確定要從票價表移除「${key}」嗎？`)) {
+                    delete draftFareEntries[key];
+                    renderFareModalList();
+                }
+            });
+
+            if (key === focusKey) focusEl = row;
+            listEl.appendChild(row);
+        });
+
+        if (focusEl) {
+            setTimeout(() => focusEl.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
+        }
+    }
+
+    function openFareModal(focusRouteKey = '') {
+        const merged = getMergedFareTable();
+        draftFareEntries = {};
+        Object.keys(merged.routes).forEach((k) => {
+            draftFareEntries[k] = {
+                adult: merged.routes[k].adult,
+                half: merged.routes[k].half,
+                tpassEligible: merged.routes[k].tpassEligible !== false,
+                _isOverride: Boolean(merged.routes[k]._isOverride)
+            };
+        });
+        const normFocus = focusRouteKey ? (normalizeRouteKey(focusRouteKey) || focusRouteKey) : '';
+        if (normFocus && !draftFareEntries[normFocus]) {
+            draftFareEntries[normFocus] = { adult: null, half: null, tpassEligible: true, _isOverride: true };
+        }
+        renderFareModalList(normFocus);
+        $('tlFareModal').classList.add('open');
     }
 
     function updateNextStopBannerAndNotify() {
@@ -1655,11 +1755,14 @@ export async function mount(container, { openModuleSwitcher }) {
         const isExpanded = defaultExpanded || expandedPlanDates.has(plan.date);
         const stops = plan.stops || [];
         const doneCount = stops.filter((s) => s.done).length;
+        const fareTable = getMergedFareTable();
+        const party = normalizeParty(plan.party || loadDefaultParty());
         const fareSum = calcPlanFare(plan);
 
+        const missingNote = fareSum.missingCount > 0 ? ` ｜ 待填票價 ${fareSum.missingCount} 站` : '';
         const fareSummaryHtml = fareSum.hasAny
-            ? `<div class="tl-fare-bar tl-plan-fare-summary">💰 車資 ${formatMoney(fareSum.transport)} ｜ 其他費用 ${formatMoney(fareSum.other)} ｜ 合計 ${formatMoney(fareSum.total)}</div>`
-            : `<div class="tl-fare-bar tl-plan-fare-summary">💰 車資／費用：尚未填寫（點「✏️ 編輯」可輸入各站金額）</div>`;
+            ? `<div class="tl-fare-bar tl-plan-fare-summary">👥 ${escapeHtml(formatPartyLabel(party))}<br>💰 車資 ${formatMoney(fareSum.transport)} ｜ 其他 ${formatMoney(fareSum.other)} ｜ 合計 ${formatMoney(fareSum.total)}${missingNote}</div>`
+            : `<div class="tl-fare-bar tl-plan-fare-summary">👥 ${escapeHtml(formatPartyLabel(party))}<br>💰 車資／費用：${fareSum.missingCount > 0 ? `尚有 ${fareSum.missingCount} 段待填入票價表` : '尚未填寫'}</div>`;
 
         const card = document.createElement('div');
         card.className = `tl-plan-card${isExpanded ? '' : ' collapsed'}`;
@@ -1669,9 +1772,10 @@ export async function mount(container, { openModuleSwitcher }) {
             const trText = [s.transport, s.trainNo].filter(Boolean).join(' · ');
             const linkedRecs = dayPhotos.filter((r) => r.stopId === s.id);
             const linkedPhotoTotal = linkedRecs.reduce((acc, r) => acc + getRecordPhotos(r).length, 0);
-            const fVal = parseFareValue(s.fare);
-            const fareTag = fVal !== ''
-                ? `<span class="tl-mini-tag fare">💰 ${isTransportStop(s.type) ? '車資' : '費用'} ${formatMoney(fVal)}</span>` : '';
+            const fRes = computeStopFare(s, fareTable, party);
+            const fareTag = fRes.amount !== null
+                ? `<span class="tl-mini-tag ${fRes.source === 'auto' ? 'fare-auto' : 'fare-manual'}" title="${escapeHtml(fRes.detail)}">💰 ${fRes.source === 'auto' ? '試算' : '手動'} ${formatMoney(fRes.amount)}</span>`
+                : '';
             const remindTag = Number(s.remindBefore || 0) > 0
                 ? `<span class="tl-mini-tag remind">🔔 前${s.remindBefore}分</span>` : '';
             const photoTag = linkedRecs.length > 0
@@ -1802,8 +1906,10 @@ export async function mount(container, { openModuleSwitcher }) {
         let scopeOther = 0;
         let scopeTotal = 0;
         let scopeHasFare = false;
+        let scopeMissing = 0;
         scopePlans.forEach((p) => {
             const f = calcPlanFare(p);
+            scopeMissing += f.missingCount;
             if (f.hasAny) {
                 scopeHasFare = true;
                 scopeTransport += f.transport;
@@ -1823,11 +1929,11 @@ export async function mount(container, { openModuleSwitcher }) {
         $('tlStatDays').textContent = `${travelDaySet.size} 天`;
         $('tlStatPlaces').textContent = `${placeMap.size} 處`;
         if (!scopeHasFare) {
-            $('tlStatFare').textContent = '尚未填寫';
+            $('tlStatFare').textContent = scopeMissing > 0 ? `待填票價表（${scopeMissing} 站）` : '尚未填寫';
         } else if (scopeOther > 0) {
             $('tlStatFare').textContent = `車資 $${scopeTransport.toLocaleString()} · 共 $${scopeTotal.toLocaleString()}`;
         } else {
-            $('tlStatFare').textContent = formatMoney(scopeTransport);
+            $('tlStatFare').textContent = `${formatMoney(scopeTransport)}${scopeMissing > 0 ? `（另有${scopeMissing}站待填）` : ''}`;
         }
         $('tlStatTopPlaces').textContent = topPlaces.length ? topPlaces.join(' · ') : '尚未安排或記錄地點';
 
@@ -1886,11 +1992,8 @@ export async function mount(container, { openModuleSwitcher }) {
             const emptyBtn = tl.querySelector('#tlEmptyPlanBtn');
             if (emptyBtn) {
                 emptyBtn.addEventListener('click', () => {
-                    if (filterMode === 'day') {
-                        openPlanEditor({ date: selStr }, 'tlListView');
-                    } else {
-                        openPlanManager();
-                    }
+                    if (filterMode === 'day') openPlanEditor({ date: selStr }, 'tlListView');
+                    else openPlanManager();
                 });
             }
             return;
@@ -1999,17 +2102,19 @@ export async function mount(container, { openModuleSwitcher }) {
         cachedPlans.forEach((p) => {
             const stops = p.stops || [];
             const done = stops.filter((s) => s.done).length;
+            const party = normalizeParty(p.party || loadDefaultParty());
             const fareSum = calcPlanFare(p);
             const fareLine = fareSum.hasAny
-                ? `💰 車資 ${formatMoney(fareSum.transport)} · 其他 ${formatMoney(fareSum.other)} · 合計 ${formatMoney(fareSum.total)}`
-                : '💰 車資／費用：尚未填寫';
+                ? `💰 車資 ${formatMoney(fareSum.transport)} · 其他 ${formatMoney(fareSum.other)} · 合計 ${formatMoney(fareSum.total)}${fareSum.missingCount ? `（待填${fareSum.missingCount}站）` : ''}`
+                : `💰 車資／費用：${fareSum.missingCount ? `尚有 ${fareSum.missingCount} 段待填票價表` : '尚未填寫'}`;
             const item = document.createElement('div');
             item.className = 'tl-plan-list-item';
             item.innerHTML = `
               <div class="tl-plan-list-date">${formatDayHeader(p.date)} · ${done}/${stops.length} 站</div>
               <div style="font-weight:800;font-size:0.96rem;color:#0f172a;line-height:1.35;">${escapeHtml(p.title)}</div>
               ${p.routeInfo ? `<div style="font-size:0.8rem;color:#475569;margin-top:0.2rem;">${escapeHtml(p.routeInfo)}</div>` : ''}
-              <div style="font-size:0.8rem;font-weight:700;color:#b45309;margin-top:0.25rem;font-variant-numeric:tabular-nums;">${fareLine}</div>
+              <div style="font-size:0.78rem;color:#166534;font-weight:700;margin-top:0.25rem;">👥 ${escapeHtml(formatPartyLabel(party))}</div>
+              <div style="font-size:0.8rem;font-weight:700;color:#b45309;margin-top:0.15rem;font-variant-numeric:tabular-nums;">${fareLine}</div>
               <div style="display:flex;flex-wrap:wrap;gap:0.375rem;margin-top:0.6rem;">
                 <button type="button" class="tl-plan-btn primary" data-act="goto">📅 查看當日</button>
                 <button type="button" class="tl-plan-btn blue" data-act="edit">✏️ 編輯</button>
@@ -2081,7 +2186,7 @@ export async function mount(container, { openModuleSwitcher }) {
             ).join('');
 
             const fareVal = parseFareValue(s.fare);
-            const fareLabel = isTransportStop(s.type) ? '車資 / 交通費（元）' : '費用 / 門票餐飲（元）';
+            const fareLabel = isTransportStop(s.type) ? '車資手動覆寫（元，留白則自動試算）' : '費用 / 門票餐飲（元）';
 
             card.innerHTML = `
               <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -2113,11 +2218,12 @@ export async function mount(container, { openModuleSwitcher }) {
               </div>
               <div class="tl-field">
                 <label class="pe-fare-label">${fareLabel}</label>
-                <input type="number" min="0" step="1" inputmode="numeric" class="pe-fare" value="${fareVal === '' ? '' : fareVal}" placeholder="選填：輸入金額，或點下方 0（TPASS / 免費）" />
+                <input type="number" min="0" step="1" inputmode="numeric" class="pe-fare" value="${fareVal === '' ? '' : fareVal}" placeholder="${isTransportStop(s.type) ? '留白=自動試算；輸入則手動覆寫' : '選填：輸入門票、餐點等費用'}" />
                 <div class="tl-chip-row">
-                  <button type="button" class="tl-chip fare-chip" data-fare="0">0（TPASS / 免費）</button>
-                  <button type="button" class="tl-chip fare-chip" data-fare="">清除</button>
+                  <button type="button" class="tl-chip fare-chip" data-fare="0">手動設 0</button>
+                  <button type="button" class="tl-chip fare-chip" data-fare="">留白（自動試算）</button>
                 </div>
+                <div class="tl-fare-hint none pe-fare-hint"></div>
               </div>
               <div class="tl-field">
                 <label>備註 / 補給提醒</label>
@@ -2136,16 +2242,28 @@ export async function mount(container, { openModuleSwitcher }) {
             card.querySelector('.pe-time').addEventListener('input', (e) => { s.time = e.target.value; });
             card.querySelector('.pe-type').addEventListener('change', (e) => {
                 s.type = e.target.value;
-                card.querySelector('.pe-fare-label').textContent = isTransportStop(s.type) ? '車資 / 交通費（元）' : '費用 / 門票餐飲（元）';
+                card.querySelector('.pe-fare-label').textContent = isTransportStop(s.type) ? '車資手動覆寫（元，留白則自動試算）' : '費用 / 門票餐飲（元）';
+                card.querySelector('.pe-fare').placeholder = isTransportStop(s.type) ? '留白=自動試算；輸入則手動覆寫' : '選填：輸入門票、餐點等費用';
+                updateStopFareHint(card, s);
                 updateDraftFareSummary();
             });
-            card.querySelector('.pe-title').addEventListener('input', (e) => { s.title = e.target.value; });
+            card.querySelector('.pe-title').addEventListener('input', (e) => {
+                s.title = e.target.value;
+                updateStopFareHint(card, s);
+                updateDraftFareSummary();
+            });
             const trInput = card.querySelector('.pe-transport');
-            trInput.addEventListener('input', (e) => { s.transport = e.target.value; });
+            trInput.addEventListener('input', (e) => {
+                s.transport = e.target.value;
+                updateStopFareHint(card, s);
+                updateDraftFareSummary();
+            });
             card.querySelectorAll('.tr-chip').forEach((chip) => {
                 chip.addEventListener('click', () => {
                     s.transport = chip.dataset.tr;
                     trInput.value = s.transport;
+                    updateStopFareHint(card, s);
+                    updateDraftFareSummary();
                 });
             });
             card.querySelector('.pe-train').addEventListener('input', (e) => { s.trainNo = e.target.value; });
@@ -2153,13 +2271,14 @@ export async function mount(container, { openModuleSwitcher }) {
             const fareInput = card.querySelector('.pe-fare');
             fareInput.addEventListener('input', (e) => {
                 s.fare = parseFareValue(e.target.value);
+                updateStopFareHint(card, s);
                 updateDraftFareSummary();
             });
             card.querySelectorAll('.fare-chip').forEach((chip) => {
                 chip.addEventListener('click', () => {
-                    const nextVal = chip.dataset.fare;
-                    s.fare = parseFareValue(nextVal);
+                    s.fare = parseFareValue(chip.dataset.fare);
                     fareInput.value = s.fare === '' ? '' : String(s.fare);
+                    updateStopFareHint(card, s);
                     updateDraftFareSummary();
                 });
             });
@@ -2199,6 +2318,7 @@ export async function mount(container, { openModuleSwitcher }) {
                 renderDraftStops();
             });
 
+            updateStopFareHint(card, s);
             listEl.appendChild(card);
         });
 
@@ -2238,6 +2358,9 @@ export async function mount(container, { openModuleSwitcher }) {
         $('tlPE_Route').value = (plan && plan.routeInfo) || '';
         $('tlPE_Transport').value = (plan && plan.transportSummary) || '';
         $('tlPE_Notes').value = (plan && plan.notes) || '';
+        draftParty = normalizeParty((plan && plan.party) ? plan.party : loadDefaultParty());
+        syncPartyInputsFromDraft();
+
         draftStops = (plan && Array.isArray(plan.stops))
             ? JSON.parse(JSON.stringify(plan.stops)).map((s) => ({ ...s, fare: parseFareValue(s.fare) }))
             : [];
@@ -2250,7 +2373,7 @@ export async function mount(container, { openModuleSwitcher }) {
         showView('tlPlanEditView');
     }
 
-    // ===== 單日輕裝檢查清單 Modal =====
+    // ===== 裝備清單 Modal =====
     function renderChecklist() {
         const items = loadChecklist();
         const done = items.filter((i) => i.checked).length;
@@ -2408,9 +2531,7 @@ export async function mount(container, { openModuleSwitcher }) {
         const locInput = $('tlLocation');
         locInput.placeholder = '正在偵測目前位置...';
         const detected = await detectLocationText();
-        if (detected && !locInput.value.trim()) {
-            locInput.value = detected;
-        }
+        if (detected && !locInput.value.trim()) locInput.value = detected;
         locInput.placeholder = '例如：礁溪、台北101';
     }
 
@@ -2517,6 +2638,125 @@ export async function mount(container, { openModuleSwitcher }) {
     $('tlTplHike').addEventListener('click', () => applyStopTemplate('hike'));
     $('tlTplDayTrip').addEventListener('click', () => applyStopTemplate('daytrip'));
 
+    // 同行人數與票種控制
+    $('tlPE_TpassMode').addEventListener('change', (e) => {
+        draftParty.tpassMode = e.target.value;
+        updatePartyHint();
+        updateAllStopFareHints();
+    });
+    ['tlPE_TpassCount', 'tlPE_AdultCount', 'tlPE_HalfCount'].forEach((id) => {
+        $(id).addEventListener('input', () => {
+            draftParty = normalizeParty({
+                tpassMode: $('tlPE_TpassMode').value,
+                tpassCount: $('tlPE_TpassCount').value,
+                adultCount: $('tlPE_AdultCount').value,
+                halfCount: $('tlPE_HalfCount').value
+            });
+            updatePartyHint();
+            updateAllStopFareHints();
+        });
+    });
+    container.querySelectorAll('.party-preset').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            draftParty = normalizeParty({
+                tpassMode: btn.dataset.mode,
+                tpassCount: btn.dataset.tp,
+                adultCount: btn.dataset.ad,
+                halfCount: btn.dataset.hf
+            });
+            syncPartyInputsFromDraft();
+            updateAllStopFareHints();
+        });
+    });
+    $('tlPE_SaveDefaultParty').addEventListener('click', () => {
+        saveDefaultParty(draftParty);
+        alert(`已設為預設同行組合：\n${formatPartyLabel(draftParty)}`);
+    });
+
+    // 票價表 Modal 事件
+    $('tlPlanFareTableBtn').addEventListener('click', () => openFareModal());
+    $('tlPE_OpenFareModal').addEventListener('click', () => openFareModal());
+    $('tlCloseFareModal').addEventListener('click', () => $('tlFareModal').classList.remove('open'));
+    $('tlFareModal').addEventListener('click', (e) => {
+        if (e.target.id === 'tlFareModal') $('tlFareModal').classList.remove('open');
+    });
+    $('tlFareAddRoute').addEventListener('click', () => {
+        const from = prompt('請輸入起站名稱（例如：汐止站 或 台北）：');
+        if (!from || !from.trim()) return;
+        const to = prompt('請輸入訖站名稱（例如：瑞芳站 或 鶯歌）：');
+        if (!to || !to.trim()) return;
+        const key = normalizeRouteKey(`${from}→${to}`);
+        if (!key) return alert('起訖站不能相同或為空');
+        if (!draftFareEntries[key]) {
+            draftFareEntries[key] = { adult: null, half: null, tpassEligible: true, _isOverride: true };
+        }
+        renderFareModalList(key);
+    });
+    $('tlFareSaveBtn').addEventListener('click', async () => {
+        const overrides = {};
+        // 標記被刪除的 base routes
+        Object.keys(baseFareJson.routes || {}).forEach((k) => {
+            if (!draftFareEntries[k]) overrides[k] = { _deleted: true };
+        });
+        // 儲存異動或自訂區間
+        Object.keys(draftFareEntries).forEach((k) => {
+            const e = draftFareEntries[k];
+            const base = baseFareJson.routes?.[k];
+            const isDiff = !base
+                || normalizeNullableNum(e.adult) !== normalizeNullableNum(base.adult)
+                || normalizeNullableNum(e.half) !== normalizeNullableNum(base.half)
+                || Boolean(e.tpassEligible) !== Boolean(base.tpassEligible);
+            if (isDiff || e._isOverride) {
+                overrides[k] = {
+                    adult: normalizeNullableNum(e.adult),
+                    half: normalizeNullableNum(e.half),
+                    tpassEligible: e.tpassEligible !== false
+                };
+            }
+        });
+        saveFareOverrides(overrides);
+        $('tlFareModal').classList.remove('open');
+        if ($('tlPlanEditView').classList.contains('active')) {
+            updateAllStopFareHints();
+        }
+        await refresh();
+        if ($('tlPlanListView').classList.contains('active')) {
+            renderPlanManagerList();
+        }
+    });
+    $('tlFareExportJson').addEventListener('click', () => {
+        const routesOut = {};
+        Object.keys(draftFareEntries).sort((a, b) => a.localeCompare(b, 'zh-Hant')).forEach((k) => {
+            const e = draftFareEntries[k];
+            routesOut[k] = {
+                adult: normalizeNullableNum(e.adult),
+                half: normalizeNullableNum(e.half),
+                tpassEligible: e.tpassEligible !== false
+            };
+        });
+        const payload = {
+            updatedAt: toDateStr(new Date()),
+            note: '請依台鐵 e 訂通或官方公告填入現行單程區間車票價（雙向共用）。half 留 null 時暫以全票 5 折四捨五入估算；非月票適用範圍請將 tpassEligible 設為 false。',
+            routes: routesOut
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'tra-fares.json';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+    });
+    $('tlFareReloadJson').addEventListener('click', async () => {
+        if (!confirm('確定要清除此裝置的本機票價修改，重新讀取 data/tra-fares.json 嗎？')) return;
+        saveFareOverrides({});
+        await loadFareData();
+        openFareModal();
+        if ($('tlPlanEditView').classList.contains('active')) updateAllStopFareHints();
+        await refresh();
+        if ($('tlPlanListView').classList.contains('active')) renderPlanManagerList();
+    });
+
     $('tlPE_AddStop').addEventListener('click', () => {
         const last = draftStops[draftStops.length - 1];
         draftStops.push({
@@ -2547,6 +2787,7 @@ export async function mount(container, { openModuleSwitcher }) {
             routeInfo: $('tlPE_Route').value.trim(),
             transportSummary: $('tlPE_Transport').value.trim(),
             notes: $('tlPE_Notes').value.trim(),
+            party: normalizeParty(draftParty),
             stops: draftStops
                 .filter((s) => s.title.trim() || s.time.trim() || parseFareValue(s.fare) !== '')
                 .map((s) => ({ ...s, fare: parseFareValue(s.fare) }))
@@ -2585,7 +2826,7 @@ export async function mount(container, { openModuleSwitcher }) {
         const preset = getSpring2027Preset();
         const exists = cachedPlans.some((p) => p.id.startsWith('plan_2027-02-'));
         const msg = exists
-            ? '偵測到已有 2027 春節行程，是否重新載入並更新這 7 天企劃？（若已自訂過車次或車資會被覆蓋）'
+            ? '偵測到已有 2027 春節行程，是否重新載入並更新這 7 天企劃？（若已自訂過車次、同行人數或手動金額會被覆蓋）'
             : '確定要一鍵匯入 2027/02/04～02/10《台鐵北部 7 日低山漫步企劃》嗎？';
         if (!confirm(msg)) return;
 
@@ -2597,7 +2838,7 @@ export async function mount(container, { openModuleSwitcher }) {
         filterMode = 'month';
         await refresh();
         renderPlanManagerList();
-        alert('🎉 已成功匯入 2027 春節 7 日低山行程！\n可點任一天「查看當日」或「✏️ 編輯」填入確切火車車次與車資。');
+        alert('🎉 已成功匯入 2027 春節 7 日低山行程！\n可點「🎫 管理台鐵票價表」填入各區間單程票價，系統就會自動試算整趟車資。');
     });
 
     $('tlPlanExportBtn').addEventListener('click', () => {
@@ -2889,5 +3130,6 @@ export async function mount(container, { openModuleSwitcher }) {
         updateNextStopBannerAndNotify();
     }, 30000);
 
+    await loadFareData();
     await refresh();
 }
