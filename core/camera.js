@@ -48,6 +48,7 @@ export function openCamera({ boxEnabled = true } = {}) {
         let locked = false;
         let stream = null;
         let timer = null;
+        let closed = false;
 
         function formatNow(d = new Date()) {
             const p = (n) => String(n).padStart(2, '0');
@@ -83,6 +84,7 @@ export function openCamera({ boxEnabled = true } = {}) {
         function onPointerDown(e, mode) {
             if (locked) return;
             e.stopPropagation();
+            e.preventDefault();
             dragMode = mode;
             startX = e.clientX;
             startY = e.clientY;
@@ -119,6 +121,7 @@ export function openCamera({ boxEnabled = true } = {}) {
         resize.onpointerdown = (e) => onPointerDown(e, 'resize');
         window.addEventListener('pointermove', onPointerMove);
         window.addEventListener('pointerup', onPointerUp);
+        window.addEventListener('pointercancel', onPointerUp);
 
         btnToggleBox.onclick = () => { showBox = !showBox; syncUI(); };
         btnStampBox.onclick = () => { stampBox = !stampBox; syncUI(); };
@@ -126,10 +129,17 @@ export function openCamera({ boxEnabled = true } = {}) {
         btnResetBox.onclick = () => { locked = false; resetBoxPosition(); syncUI(); };
 
         function cleanup(result) {
+            if (closed) return;
+            closed = true;
             clearInterval(timer);
             window.removeEventListener('pointermove', onPointerMove);
             window.removeEventListener('pointerup', onPointerUp);
-            if (stream) stream.getTracks().forEach((t) => t.stop());
+            window.removeEventListener('pointercancel', onPointerUp);
+            if (stream) {
+                stream.getTracks().forEach((t) => t.stop());
+                stream = null;
+            }
+            video.srcObject = null;
             modal.classList.remove('open');
             resolve(result);
         }
@@ -137,7 +147,7 @@ export function openCamera({ boxEnabled = true } = {}) {
         btnClose.onclick = () => cleanup(null);
 
         btnShutter.onclick = () => {
-            if (!video.videoWidth) return;
+            if (closed || !video.videoWidth) return;
             const now = new Date();
             const canvas = document.createElement('canvas');
             const vw = video.videoWidth;
@@ -149,12 +159,23 @@ export function openCamera({ boxEnabled = true } = {}) {
             const ctx = canvas.getContext('2d');
             ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
+            const sw = stage.clientWidth || 1;
+            const sh = stage.clientHeight || 1;
+
             if (showBox && stampBox) {
-                const sx = canvas.width / stage.clientWidth;
-                const sy = canvas.height / stage.clientHeight;
+                const coverScale = Math.max(sw / vw, sh / vh);
+                const offsetX = (vw * coverScale - sw) / 2;
+                const offsetY = (vh * coverScale - sh) / 2;
+                const toCanvas = canvas.width / vw;
+
+                const rx = ((box.offsetLeft + offsetX) / coverScale) * toCanvas;
+                const ry = ((box.offsetTop + offsetY) / coverScale) * toCanvas;
+                const rw = (box.offsetWidth / coverScale) * toCanvas;
+                const rh = (box.offsetHeight / coverScale) * toCanvas;
+
                 ctx.strokeStyle = locked ? '#facc15' : '#22c55e';
                 ctx.lineWidth = Math.max(4, Math.round(canvas.width * 0.006));
-                ctx.strokeRect(box.offsetLeft * sx, box.offsetTop * sy, box.offsetWidth * sx, box.offsetHeight * sy);
+                ctx.strokeRect(rx, ry, rw, rh);
             }
 
             const stamp = formatNow(now);
@@ -170,8 +191,6 @@ export function openCamera({ boxEnabled = true } = {}) {
             ctx.fillStyle = '#fde047';
             ctx.fillText(stamp, bx + padX, by + fontSize + padY * 0.6);
 
-            const sw = stage.clientWidth || 1;
-            const sh = stage.clientHeight || 1;
             const boxRect = {
                 enabled: Boolean(showBox),
                 x: Math.max(0, Math.min(1, box.offsetLeft / sw)),
@@ -189,18 +208,26 @@ export function openCamera({ boxEnabled = true } = {}) {
 
         modal.classList.add('open');
         syncUI();
-        requestAnimationFrame(resetBoxPosition);
+        requestAnimationFrame(() => {
+            if (!closed) resetBoxPosition();
+        });
         timeText.textContent = formatNow();
         timer = setInterval(() => { timeText.textContent = formatNow(); }, 1000);
 
         navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
             .then((s) => {
+                if (closed) {
+                    s.getTracks().forEach((t) => t.stop());
+                    return;
+                }
                 stream = s;
                 video.srcObject = s;
             })
             .catch(() => {
-                alert('無法開啟相機，請確認瀏覽器已允許相機權限，並透過 HTTPS 或 localhost 開啟。');
-                cleanup(null);
+                if (!closed) {
+                    alert('無法開啟相機，請確認瀏覽器已允許相機權限，並透過 HTTPS 或 localhost 開啟。');
+                    cleanup(null);
+                }
             });
     });
 }

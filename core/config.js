@@ -10,9 +10,17 @@ export const MODULES = [
     {
         id: 'invoice-log',
         name: '發票',
-        desc: '發票號碼辨識、拍照紀錄與日期歸檔',
+        desc: '讀取電子發票／傳統發票號碼、拍照與本機存檔',
         icon: '🧾',
         enabled: true,
         entry: '../modules/invoice-log/index.js'
+    },
+    {
+        id: 'settings',
+        name: '設定',
+        desc: '字體大小、語系、模組名稱、App 圖示與登入方式',
+        icon: '⚙️',
+        enabled: true,
+        entry: '../modules/settings/index.js'
     }
 ];
